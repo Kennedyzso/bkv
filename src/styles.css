@@ -1751,16 +1751,6 @@ h3 {
   padding-bottom: 92px;
 }
 
-.app-shell.has-left-nav .main-content,
-.app-shell.has-left-nav .app-footer {
-  padding-left: 64px;
-}
-
-.app-shell.has-right-nav .main-content,
-.app-shell.has-right-nav .app-footer {
-  padding-right: 64px;
-}
-
 .nav-placement-options {
   display: grid;
   gap: 2px;
@@ -1781,6 +1771,10 @@ h3 {
   height: 16px;
   margin: 0;
   accent-color: var(--purple);
+}
+
+.nav-placement-option input:disabled {
+  cursor: not-allowed;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2027,16 +2021,9 @@ h3 {
   font-size: 13px;
 }
 
-.schedule-rule-delete {
+.schedule-times .subtle-icon-button {
   flex: 0 0 auto;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 1px solid #c9c4e8;
-  border-radius: 9px;
-  color: var(--purple);
-  background: #fff;
-  font-size: 12px;
-  font-weight: 700;
+  margin-bottom: 2px;
 }
 
 .field-help {
@@ -2737,18 +2724,26 @@ h3 {
     margin-left: auto;
   }
 
-  .departure-time-field input {
+  .departure-time-field input,
+  .schedule-times input {
     -webkit-appearance: none;
     appearance: none;
     overflow: hidden;
   }
 
-  .departure-time-field input::-webkit-calendar-picker-indicator {
+  .departure-time-field input::-webkit-calendar-picker-indicator,
+  .schedule-times input::-webkit-calendar-picker-indicator {
     display: block;
     width: 16px;
     height: 16px;
     margin: 0;
     opacity: 1;
+  }
+
+  .schedule-times {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
   }
 
   html,
