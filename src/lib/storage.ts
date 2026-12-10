@@ -7,6 +7,7 @@ import type {
   AppState,
   CommuteGroup,
   NavPlacement,
+  NightServiceVisibility,
   PinnedArrival,
   SavedConnection,
 } from '../types'
@@ -14,6 +15,25 @@ import type {
 const STORAGE_KEY = 'bkv-watch-state-v1'
 const PINNED_STORAGE_KEY = 'bkv-watch-pinned-arrivals-v1'
 const NAV_PLACEMENTS: NavPlacement[] = ['toolbar', 'bottom', 'left', 'right']
+
+function normalizeNightServiceVisibility(
+  settings: Record<string, unknown>,
+): NightServiceVisibility {
+  const visibility = settings.nightServiceVisibility
+  if (
+    visibility === 'always' ||
+    visibility === 'never' ||
+    visibility === 'evening'
+  ) {
+    return visibility
+  }
+
+  if (settings.showNightService === false) {
+    return 'never'
+  }
+
+  return 'always'
+}
 
 function normalizeNavPlacements(value: unknown): NavPlacement[] {
   if (!Array.isArray(value)) {
@@ -349,10 +369,7 @@ export function loadState(): AppState {
         apiKey: savedApiKey || envApiKey,
         refreshInterval,
         arrivalsPerConnection,
-        showNightService:
-          typeof savedSettings.showNightService === 'boolean'
-            ? savedSettings.showNightService
-            : DEFAULT_APP_STATE.settings.showNightService,
+        nightServiceVisibility: normalizeNightServiceVisibility(savedSettings),
         groupSchedules: normalizeGroupSchedules(
           savedSettings.groupSchedules,
         ).filter((rule) => groups.some((group) => group.id === rule.groupId)),

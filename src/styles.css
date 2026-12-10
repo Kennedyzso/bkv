@@ -1844,21 +1844,6 @@ h3 {
   box-shadow: 0 2px 8px rgba(37, 30, 98, 0.1);
 }
 
-.back-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 38px;
-  color: var(--purple);
-  background: transparent;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.back-button .icon {
-  transform: rotate(180deg);
-}
-
 .settings-heading {
   margin-bottom: 25px;
 }
@@ -2085,6 +2070,16 @@ h3 {
   border-color: var(--purple);
   color: #fff;
   background: var(--purple);
+}
+
+.night-service-options {
+  flex-wrap: wrap;
+}
+
+.night-service-options button {
+  flex: 1 1 90px;
+  padding: 8px 6px;
+  line-height: 1.2;
 }
 
 .info-card {
@@ -2405,6 +2400,7 @@ h3 {
 }
 
 .nearby-stop-result {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2421,36 +2417,63 @@ h3 {
   border-bottom: 0;
 }
 
-.nearby-stop-result:hover,
 .nearby-stop-result.is-selected {
   background: var(--purple-pale);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .nearby-stop-result:hover {
+    background: var(--purple-pale);
+  }
+}
+
 .nearby-stop-select {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nearby-stop-select:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+.nearby-stop-main,
+.nearby-stop-routes {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.nearby-stop-main {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
 }
 
 .nearby-stop-route-button {
+  position: relative;
+  z-index: 1;
   padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
   cursor: pointer;
+  pointer-events: auto;
 }
 
-.nearby-stop-route-button.is-selected {
-  outline: 2px solid var(--purple);
-  outline-offset: 1px;
+.nearby-stop-routes.is-filtered
+  .nearby-stop-route-button:not(.is-selected)
+  .route-badge {
+  opacity: 0.42;
+  filter: saturate(0.65);
 }
 
 .arrival-card.is-selectable {

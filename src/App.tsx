@@ -44,6 +44,7 @@ import {
   filterNightStops,
   isNightServiceReference,
   isNightServiceRoute,
+  isNightServiceVisible,
 } from './lib/nightService'
 import {
   ARRIVALS_LOAD_MORE_STEP,
@@ -69,6 +70,7 @@ import type {
   GroupScheduleRule,
   NavPlacement,
   NearbyStop,
+  NightServiceVisibility,
   PinnedArrival,
   RouteReference,
   RouteStopOption,
@@ -1176,9 +1178,8 @@ function App() {
             <QuickSearchView
             apiKey={appState.settings.apiKey}
             arrivalsPerConnection={appState.settings.arrivalsPerConnection}
-            onClose={() => setQuickSearchOpen(false)}
             onOpenSettings={() => openSettings('technical')}
-            showNightService={appState.settings.showNightService}
+            nightServiceVisibility={appState.settings.nightServiceVisibility}
           />
         ) : settingsOpen ? (
           <SettingsView
@@ -1190,14 +1191,13 @@ function App() {
             onArrivalsPerConnectionChange={(arrivalsPerConnection) =>
               updateSettings({ arrivalsPerConnection })
             }
-            onClose={() => setSettingsOpen(false)}
             onExportGroups={exportGroups}
             onImportGroups={importGroups}
             onRefreshIntervalChange={(refreshInterval) =>
               updateSettings({ refreshInterval })
             }
-            onShowNightServiceChange={(showNightService) =>
-              updateSettings({ showNightService })
+            onNightServiceVisibilityChange={(nightServiceVisibility) =>
+              updateSettings({ nightServiceVisibility })
             }
             onGroupSchedulesChange={(groupSchedules) =>
               updateSettings({ groupSchedules })
@@ -1206,7 +1206,7 @@ function App() {
             onNavPlacementsChange={updateNavPlacements}
             groupSchedules={appState.settings.groupSchedules}
             refreshInterval={appState.settings.refreshInterval}
-            showNightService={appState.settings.showNightService}
+            nightServiceVisibility={appState.settings.nightServiceVisibility}
           />
         ) : isApiKeyMissing ? (
           <ApiKeyGate onOpenSettings={() => openSettings('technical')} />
@@ -1267,7 +1267,7 @@ function App() {
                 departureQueryTime={departureQueryTime}
                 onDepartureQueryTimeChange={updateDepartureQueryTime}
                 pinnedArrivals={pinnedArrivalsByGroup[activeGroup.id] ?? []}
-                showNightService={appState.settings.showNightService}
+                nightServiceVisibility={appState.settings.nightServiceVisibility}
                 apiKey={appState.settings.apiKey}
                 onViewModeChange={setViewMode}
                 viewMode={viewMode}
@@ -1334,7 +1334,7 @@ function App() {
             openSettings('technical')
           }}
           onSave={saveConnection}
-          showNightService={appState.settings.showNightService}
+          nightServiceVisibility={appState.settings.nightServiceVisibility}
         />
       )}
     </div>
@@ -1474,7 +1474,7 @@ function GroupDashboard({
   departureQueryTime,
   onDepartureQueryTimeChange,
   pinnedArrivals,
-  showNightService,
+  nightServiceVisibility,
   apiKey,
 }: {
   group: CommuteGroup
@@ -1509,7 +1509,7 @@ function GroupDashboard({
   departureQueryTime: number | null
   onDepartureQueryTimeChange: (timestamp: number | null) => void
   pinnedArrivals: PinnedArrival[]
-  showNightService: boolean
+  nightServiceVisibility: NightServiceVisibility
   apiKey: string
 }) {
   const hasData = departures !== undefined
@@ -1550,6 +1550,10 @@ function GroupDashboard({
     onSetConnectionsHidden(pending.groupId, pending.ids, false)
   })
   const hiddenConnectionIds = new Set(group.hiddenConnectionIds ?? [])
+  const showNightService = isNightServiceVisible(
+    nightServiceVisibility,
+    departureQueryTime != null ? departureQueryTime * 1000 : now,
+  )
   const displayedConnections = group.connections.filter(
     (connection) =>
       showNightService || !isNightServiceReference(connection),
@@ -3062,7 +3066,7 @@ function ConnectionModal({
   onClose,
   onOpenSettings,
   onSave,
-  showNightService,
+  nightServiceVisibility,
 }: {
   apiKey: string
   editingConnection?: SavedConnection
@@ -3070,9 +3074,13 @@ function ConnectionModal({
   onClose: () => void
   onOpenSettings: () => void
   onSave: (connection: SavedConnection) => boolean
-  showNightService: boolean
+  nightServiceVisibility: NightServiceVisibility
 }) {
   const isEditing = editingConnection !== undefined
+  const showNightService = isNightServiceVisible(
+    nightServiceVisibility,
+    Date.now(),
+  )
   const [routeQuery, setRouteQuery] = useState(
     editingConnection?.routeName ?? '',
   )
@@ -3723,15 +3731,13 @@ function formatDistance(meters: number): string {
 function QuickSearchView({
   apiKey,
   arrivalsPerConnection,
-  onClose,
   onOpenSettings,
-  showNightService,
+  nightServiceVisibility,
 }: {
   apiKey: string
   arrivalsPerConnection: number
-  onClose: () => void
   onOpenSettings: () => void
-  showNightService: boolean
+  nightServiceVisibility: NightServiceVisibility
 }) {
   const [routeQuery, setRouteQuery] = useState('')
   const [routeResults, setRouteResults] = useState<RouteReference[]>([])
@@ -3759,6 +3765,7 @@ function QuickSearchView({
   const [error, setError] = useState('')
   const [now, setNow] = useState(() => Date.now())
   const routeSearchRequestId = useRef(0)
+  const showNightService = isNightServiceVisible(nightServiceVisibility, now)
   const visibleArrivalsLimit = arrivalsPerConnection + additionalArrivals
   const visibleRouteResults = filterNightRoutes(routeResults, showNightService)
   const visibleNearbyStops = filterNightStops(nearbyStops, showNightService)
@@ -4091,10 +4098,6 @@ function QuickSearchView({
   return (
     <section className="settings-view quick-search-view">
       <div className="settings-heading">
-        <button className="back-button" onClick={onClose} type="button">
-          <Icon name="arrow" size={18} />
-          Vissza
-        </button>
         <p className="eyebrow">Gyors elérés</p>
         <h1>Gyors keresés</h1>
         <p>
@@ -4181,19 +4184,28 @@ function QuickSearchView({
                     key={stop.id}
                   >
                     <button
+                      aria-label={`${getStopName(stop)}, ${formatDistance(stop.distanceMeters)}`}
                       className="nearby-stop-select"
                       onClick={() => selectNearbyStop(stop)}
                       type="button"
-                    >
+                    />
+                    <span aria-hidden="true" className="nearby-stop-main">
                       <span className="nearby-stop-copy">
                         <strong>{getStopName(stop)}</strong>
                       </span>
                       <span className="nearby-stop-distance">
                         {formatDistance(stop.distanceMeters)}
                       </span>
-                    </button>
+                    </span>
                     {stop.routes.length > 0 && (
-                      <span className="nearby-stop-routes">
+                      <span
+                        className={`nearby-stop-routes ${
+                          selectedNearbyStop?.id === stop.id &&
+                          visibleSelectedNearbyRoute
+                            ? 'is-filtered'
+                            : ''
+                        }`}
+                      >
                         {stop.routes.map((route) => {
                           const isRouteSelected =
                             selectedNearbyStop?.id === stop.id &&
@@ -4385,15 +4397,14 @@ function SettingsView({
   groupSchedules,
   initialTab,
   refreshInterval,
-  showNightService,
+  nightServiceVisibility,
   navPlacements,
   onApiKeyChange,
   onArrivalsPerConnectionChange,
   onRefreshIntervalChange,
-  onShowNightServiceChange,
+  onNightServiceVisibilityChange,
   onGroupSchedulesChange,
   onNavPlacementsChange,
-  onClose,
   onExportGroups,
   onImportGroups,
 }: {
@@ -4403,15 +4414,14 @@ function SettingsView({
   groupSchedules: GroupScheduleRule[]
   initialTab: SettingsTab
   refreshInterval: number
-  showNightService: boolean
+  nightServiceVisibility: NightServiceVisibility
   navPlacements: NavPlacement[]
   onApiKeyChange: (value: string) => void
   onArrivalsPerConnectionChange: (value: number) => void
   onRefreshIntervalChange: (value: number) => void
-  onShowNightServiceChange: (value: boolean) => void
+  onNightServiceVisibilityChange: (value: NightServiceVisibility) => void
   onGroupSchedulesChange: (rules: GroupScheduleRule[]) => void
   onNavPlacementsChange: (placements: NavPlacement[]) => void
-  onClose: () => void
   onExportGroups: () => void
   onImportGroups: (file: File) => Promise<number>
 }) {
@@ -4459,10 +4469,6 @@ function SettingsView({
   return (
     <section className="settings-view">
       <div className="settings-heading">
-        <button className="back-button" onClick={onClose} type="button">
-          <Icon name="arrow" size={18} />
-          Vissza
-        </button>
         <p className="eyebrow">Személyre szabás</p>
         <h1>Beállítások</h1>
         <p>
@@ -4684,26 +4690,30 @@ function SettingsView({
               <p>A 900-as buszok és a csak ezeket szolgáló megállók</p>
             </div>
           </div>
-          <div className="interval-options">
-            <button
-              className={showNightService ? 'is-active' : ''}
-              onClick={() => onShowNightServiceChange(true)}
-              type="button"
-            >
-              Mutassa
-            </button>
-            <button
-              className={showNightService ? '' : 'is-active'}
-              onClick={() => onShowNightServiceChange(false)}
-              type="button"
-            >
-              Rejtse
-            </button>
+          <div className="interval-options night-service-options">
+            {(
+              [
+                ['always', 'Mutassa'],
+                ['never', 'Rejtse'],
+                ['evening', 'Csak este'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                className={nightServiceVisibility === value ? 'is-active' : ''}
+                key={value}
+                onClick={() => onNightServiceVisibilityChange(value)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <p className="field-help">
-            Rejtéskor a nappali megállók megmaradnak, az éjszakai járataik
-            nélkül. A mentett éjszakai járatok a beállítás bekapcsolásakor
-            újra megjelennek.
+            A „Csak este” 22:00 és 5:00 között mutatja őket, budapesti idő
+            szerint: ekkor már járnak, vagy nagyjából egy órán belül indulnak.
+            Tervezett indulásnál a kiválasztott időpont számít. Rejtéskor a
+            nappali megállók megmaradnak, a mentett éjszakai járatok pedig
+            akkor jelennek meg újra, amikor a beállítás engedi.
           </p>
         </div>
         <GroupScheduleSettings

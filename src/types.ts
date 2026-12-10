@@ -35,11 +35,13 @@ export interface CommuteGroup {
 
 export type NavPlacement = 'toolbar' | 'bottom' | 'left' | 'right'
 
+export type NightServiceVisibility = 'always' | 'never' | 'evening'
+
 export interface AppSettings {
   apiKey: string
   refreshInterval: number
   arrivalsPerConnection: number
-  showNightService: boolean
+  nightServiceVisibility: NightServiceVisibility
   groupSchedules: GroupScheduleRule[]
   navPlacements: NavPlacement[]
 }

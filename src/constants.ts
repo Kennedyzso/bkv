@@ -1,4 +1,8 @@
-import type { NavPlacement, TransportMode } from './types'
+import type {
+  NavPlacement,
+  NightServiceVisibility,
+  TransportMode,
+} from './types'
 
 export const BKK_API_BASE_URL =
   'https://futar.bkk.hu/api/query/v1/ws/otp/api/where'
@@ -42,7 +46,7 @@ export const DEFAULT_APP_STATE = {
     apiKey: '',
     refreshInterval: DEFAULT_REFRESH_INTERVAL,
     arrivalsPerConnection: DEFAULT_ARRIVALS_PER_CONNECTION,
-    showNightService: true,
+    nightServiceVisibility: 'always' as NightServiceVisibility,
     groupSchedules: [],
     navPlacements: ['toolbar'] as NavPlacement[],
   },
