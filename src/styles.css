@@ -1321,19 +1321,32 @@ h3 {
   font-size: 12px;
 }
 
-.arrival-details .arrival-mode {
-  margin-top: 6px;
-  font-size: 10px;
-  font-weight: 600;
+.arrival-stop-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.arrival-details .arrival-mode.is-realtime {
-  color: #168447;
-  font-weight: 700;
+.arrival-stop-line > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.arrival-details .arrival-mode.is-scheduled {
-  color: #8c889b;
+.arrival-status-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8c889b;
+}
+
+.arrival-status-dot.is-realtime {
+  background: #168447;
 }
 
 .arrival-details .arrival-destination {
@@ -2890,10 +2903,6 @@ h3 {
     grid-column: 1;
     grid-row: 1 / span 2;
     align-self: start;
-  }
-
-  .arrival-details .arrival-mode {
-    margin-top: 4px;
   }
 
   .api-key-banner {

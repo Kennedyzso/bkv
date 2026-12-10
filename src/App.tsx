@@ -2649,6 +2649,13 @@ function ArrivalCard({
 }) {
   const color = getModeColor(arrival.routeType, arrival.routeColor)
   const hasReachedBoardingStop = arrival.timestamp <= now / 1000
+  const statusLabel = arrival.uncertain
+    ? arrival.isRealtime
+      ? 'Valós idejű adat, bizonytalan'
+      : 'Menetrend szerint, bizonytalan'
+    : arrival.isRealtime
+      ? 'Valós idejű adat'
+      : 'Menetrend szerint'
 
   return (
     <article
@@ -2697,15 +2704,17 @@ function ArrivalCard({
       </div>
       <div className="arrival-details">
         <strong>{arrival.destination}</strong>
-        <span>{arrival.stopName}</span>
-        <span
-          className={`arrival-mode ${
-            arrival.isRealtime ? 'is-realtime' : 'is-scheduled'
-          }`}
-        >
-          {arrival.isRealtime ? '● Valós idejű adat' : '○ Menetrend szerint'}
-          {arrival.uncertain ? ' · bizonytalan' : ''}
-        </span>
+        <div className="arrival-stop-line">
+          <span
+            aria-label={statusLabel}
+            className={`arrival-status-dot ${
+              arrival.isRealtime ? 'is-realtime' : ''
+            }`}
+            role="img"
+            title={statusLabel}
+          />
+          <span>{arrival.stopName}</span>
+        </div>
         {arrival.destinationStopName &&
           (!showPinnedJourney || !hasReachedBoardingStop) && (
             <span className="arrival-destination">
