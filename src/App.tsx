@@ -1141,10 +1141,9 @@ function App() {
     <div
       className={`app-shell${
         navPlacements.includes('bottom') ? ' has-bottom-nav' : ''
-      }${navPlacements.includes('left') ? ' has-left-nav' : ''}${
-        navPlacements.includes('right') ? ' has-right-nav' : ''
       }`}
     >
+      {navPlacements.includes('toolbar') && (
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
@@ -1159,19 +1158,18 @@ function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            {navPlacements.includes('toolbar') && (
-              <AppNavButtons
-                onOpenDepartures={openDepartures}
-                onOpenQuickSearch={openQuickSearch}
-                onOpenSettings={() => openSettings()}
-                quickSearchOpen={quickSearchOpen}
-                settingsOpen={settingsOpen}
-                variant="toolbar"
-              />
-            )}
+            <AppNavButtons
+              onOpenDepartures={openDepartures}
+              onOpenQuickSearch={openQuickSearch}
+              onOpenSettings={() => openSettings()}
+              quickSearchOpen={quickSearchOpen}
+              settingsOpen={settingsOpen}
+              variant="toolbar"
+            />
           </div>
         </div>
       </header>
+      )}
 
       <main className="main-content">
         {quickSearchOpen ? (
@@ -4629,10 +4627,12 @@ function SettingsView({
               ] as const
             ).map(([placement, label]) => {
               const checked = navPlacements.includes(placement)
+              const isOnlySelection = checked && navPlacements.length === 1
               return (
                 <label className="nav-placement-option" key={placement}>
                   <input
                     checked={checked}
+                    disabled={isOnlySelection}
                     onChange={() => {
                       const next = checked
                         ? navPlacements.filter((item) => item !== placement)
@@ -4647,8 +4647,9 @@ function SettingsView({
             })}
           </div>
           <p className="field-help">
-            Több hely is bejelölhető egyszerre. Legalább egy hely maradjon
-            bejelölve, hogy a nézetek elérhetők legyenek.
+            Több hely is bejelölhető egyszerre, de legalább egy maradjon
+            bejelölve. Ha a felső sáv ki van kapcsolva, a fejléc az
+            alkalmazás nevével együtt eltűnik.
           </p>
         </div>
         <div className="settings-card">
@@ -4873,13 +4874,14 @@ function GroupScheduleSettings({
                   />
                 </label>
                 <button
-                  className="schedule-rule-delete"
+                  aria-label="Időszak törlése"
+                  className="subtle-icon-button danger-on-hover"
                   onClick={() =>
                     onChange(rules.filter((item) => item.id !== rule.id))
                   }
                   type="button"
                 >
-                  Törlés
+                  <Icon name="trash" size={16} />
                 </button>
               </div>
             </div>
