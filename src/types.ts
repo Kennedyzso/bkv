@@ -44,6 +44,7 @@ export interface AppSettings {
   nightServiceVisibility: NightServiceVisibility
   groupSchedules: GroupScheduleRule[]
   navPlacements: NavPlacement[]
+  showTripHeadsign: boolean
 }
 
 export interface GroupScheduleRule {

@@ -122,6 +122,7 @@ type IconName =
   | 'upload'
   | 'location'
   | 'pin'
+  | 'goal'
 
 function Icon({
   name,
@@ -169,6 +170,15 @@ function Icon({
       <>
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" />
+      </>
+    ),
+    goal: (
+      <>
+        <circle cx="12" cy="12.5" r="7" />
+        <circle cx="12" cy="12.5" r="3.6" />
+        <circle cx="12" cy="12.5" r="1" fill="currentColor" stroke="none" />
+        <path d="M18.8 5.2 13.2 10.8" />
+        <path d="M15.4 4.8h3.8v3.8" />
       </>
     ),
     refresh: (
@@ -1138,11 +1148,7 @@ function App() {
   }
 
   return (
-    <div
-      className={`app-shell${
-        navPlacements.includes('bottom') ? ' has-bottom-nav' : ''
-      }`}
-    >
+    <div className="app-shell">
       {navPlacements.includes('toolbar') && (
       <header className="topbar">
         <div className="topbar-inner">
@@ -1197,6 +1203,9 @@ function App() {
             onNightServiceVisibilityChange={(nightServiceVisibility) =>
               updateSettings({ nightServiceVisibility })
             }
+            onShowTripHeadsignChange={(showTripHeadsign) =>
+              updateSettings({ showTripHeadsign })
+            }
             onGroupSchedulesChange={(groupSchedules) =>
               updateSettings({ groupSchedules })
             }
@@ -1205,6 +1214,7 @@ function App() {
             groupSchedules={appState.settings.groupSchedules}
             refreshInterval={appState.settings.refreshInterval}
             nightServiceVisibility={appState.settings.nightServiceVisibility}
+            showTripHeadsign={appState.settings.showTripHeadsign}
           />
         ) : isApiKeyMissing ? (
           <ApiKeyGate onOpenSettings={() => openSettings('technical')} />
@@ -1266,6 +1276,7 @@ function App() {
                 onDepartureQueryTimeChange={updateDepartureQueryTime}
                 pinnedArrivals={pinnedArrivalsByGroup[activeGroup.id] ?? []}
                 nightServiceVisibility={appState.settings.nightServiceVisibility}
+                showTripHeadsign={appState.settings.showTripHeadsign}
                 apiKey={appState.settings.apiKey}
                 onViewModeChange={setViewMode}
                 viewMode={viewMode}
@@ -1473,6 +1484,7 @@ function GroupDashboard({
   onDepartureQueryTimeChange,
   pinnedArrivals,
   nightServiceVisibility,
+  showTripHeadsign,
   apiKey,
 }: {
   group: CommuteGroup
@@ -1508,6 +1520,7 @@ function GroupDashboard({
   onDepartureQueryTimeChange: (timestamp: number | null) => void
   pinnedArrivals: PinnedArrival[]
   nightServiceVisibility: NightServiceVisibility
+  showTripHeadsign: boolean
   apiKey: string
 }) {
   const hasData = departures !== undefined
@@ -1604,7 +1617,7 @@ function GroupDashboard({
   const visibleAllArrivals = filterNightArrivals(
     getAllArrivalsInWindow(visibleDepartures, visibleArrivalsLimit),
     showNightService,
-  )
+  ).filter((arrival) => !pinnedArrivalIds.has(arrival.id))
   const hasMoreArrivals =
     visibleDepartures.some(
       (result) => result.arrivals.length > visibleArrivalsLimit,
@@ -1843,6 +1856,7 @@ function GroupDashboard({
             <PinnedArrivalsView
               arrivals={activePinnedArrivals}
               now={now}
+              showTripHeadsign={showTripHeadsign}
               onUnpin={(arrivalId) => {
                 const arrival = activePinnedArrivals.find(
                   (candidate) => candidate.id === arrivalId,
@@ -1875,13 +1889,19 @@ function GroupDashboard({
               </p>
             </div>
           ) : viewMode === 'all' ? (
-            <AllArrivalsView
-              arrivals={visibleAllArrivals}
-              isRefreshing={isRefreshing || !hasData}
-              now={now}
-              onTogglePin={(arrival) => onTogglePin(group.id, arrival)}
-              pinnedArrivalIds={pinnedArrivalIds}
-            />
+            visibleAllArrivals.length > 0 ||
+            activePinnedArrivals.length === 0 ||
+            isRefreshing ||
+            !hasData ? (
+              <AllArrivalsView
+                arrivals={visibleAllArrivals}
+                isRefreshing={isRefreshing || !hasData}
+                now={now}
+                onTogglePin={(arrival) => onTogglePin(group.id, arrival)}
+                pinnedArrivalIds={pinnedArrivalIds}
+                showTripHeadsign={showTripHeadsign}
+              />
+            ) : null
           ) : (
             <GroupedArrivalsView
               connections={visibleConnections}
@@ -2093,8 +2113,6 @@ function DataStatus({
               ? `Frissítve ${formatRelativeUpdate(departures.updatedAt)}`
               : 'Élő indulások betöltése'}
         </span>
-        <span className="status-separator">·</span>
-        <span>Automatikusan frissül, amíg nyitva van</span>
       </span>
       <button
         className={`data-status-refresh ${isRefreshing ? 'is-spinning' : ''}`}
@@ -2113,10 +2131,12 @@ function PinnedArrivalsView({
   arrivals,
   now,
   onUnpin,
+  showTripHeadsign,
 }: {
   arrivals: PinnedArrival[]
   now: number
   onUnpin: (arrivalId: string) => void
+  showTripHeadsign: boolean
 }) {
   return (
     <section className="pinned-arrivals-section">
@@ -2131,7 +2151,7 @@ function PinnedArrivalsView({
             arrival={arrival}
             isFirst={false}
             isPinned
-            showPinnedJourney
+            showTripHeadsign={showTripHeadsign}
             key={arrival.id}
             now={now}
             onTogglePin={() => onUnpin(arrival.id)}
@@ -2151,6 +2171,7 @@ function AllArrivalsView({
   onSelectArrival,
   onTogglePin,
   pinnedArrivalIds,
+  showTripHeadsign = false,
 }: {
   arrivals: Arrival[]
   emptyMessage?: string
@@ -2160,6 +2181,7 @@ function AllArrivalsView({
   onSelectArrival?: (arrival: Arrival) => void
   onTogglePin?: (arrival: Arrival) => void
   pinnedArrivalIds?: Set<string>
+  showTripHeadsign?: boolean
 }) {
   if (isRefreshing && arrivals.length === 0) {
     return <LoadingList />
@@ -2196,6 +2218,7 @@ function AllArrivalsView({
             onTogglePin ? () => onTogglePin(arrival) : undefined
           }
           isPinned={pinnedArrivalIds?.has(arrival.id) ?? false}
+          showTripHeadsign={showTripHeadsign}
         />
       ))}
     </div>
@@ -2637,7 +2660,7 @@ function ArrivalCard({
   isPinned = false,
   onSelect,
   onTogglePin,
-  showPinnedJourney = false,
+  showTripHeadsign = false,
 }: {
   arrival: Arrival
   now: number
@@ -2645,17 +2668,17 @@ function ArrivalCard({
   isPinned?: boolean
   onSelect?: () => void
   onTogglePin?: () => void
-  showPinnedJourney?: boolean
+  showTripHeadsign?: boolean
 }) {
   const color = getModeColor(arrival.routeType, arrival.routeColor)
-  const hasReachedBoardingStop = arrival.timestamp <= now / 1000
-  const statusLabel = arrival.uncertain
-    ? arrival.isRealtime
-      ? 'Valós idejű adat, bizonytalan'
-      : 'Menetrend szerint, bizonytalan'
-    : arrival.isRealtime
-      ? 'Valós idejű adat'
-      : 'Menetrend szerint'
+  const hasDeparted = arrival.timestamp <= now / 1000
+  const title = arrival.destinationStopName || arrival.destination
+  const headsign =
+    showTripHeadsign &&
+    arrival.destination !== 'Célállomás nélkül' &&
+    arrival.destination !== title
+      ? arrival.destination
+      : undefined
 
   return (
     <article
@@ -2703,49 +2726,36 @@ function ArrivalCard({
         )}
       </div>
       <div className="arrival-details">
-        <strong>{arrival.destination}</strong>
-        <div className="arrival-stop-line">
-          <span
-            aria-label={statusLabel}
-            className={`arrival-status-dot ${
-              arrival.isRealtime ? 'is-realtime' : ''
-            }`}
-            role="img"
-            title={statusLabel}
-          />
-          <span>{arrival.stopName}</span>
-        </div>
-        {arrival.destinationStopName &&
-          (!showPinnedJourney || !hasReachedBoardingStop) && (
-            <span className="arrival-destination">
-              {showPinnedJourney ? (
-                <>
-                  Cél: {arrival.destinationStopName} ·{' '}
-                  {arrival.destinationTimestamp
-                    ? formatDestinationArrival(
-                        arrival.destinationTimestamp,
-                        now,
-                      )
-                    : 'nincs adat'}
-                </>
-              ) : (
-                <>
-                  Cél: {arrival.destinationStopName} ·{' '}
-                  {arrival.destinationTimestamp
-                    ? formatDestinationArrival(
-                        arrival.destinationTimestamp,
-                        now,
-                      )
-                    : 'nincs adat'}
-                </>
-              )}
+        <strong>{title}</strong>
+        <span>{arrival.stopName}</span>
+        {headsign && <span>Végállomás: {headsign}</span>}
+        {arrival.destinationStopName && (
+            <span className="arrival-alighting">
+              {(arrival.destinationTimestamp
+                ? formatDestinationArrival(
+                    arrival.destinationTimestamp,
+                    now,
+                  ).split(' · ')
+                : ['nincs adat']
+              ).map((part, index) => (
+                <Fragment key={`${index}-${part}`}>
+                  {index > 0 && ' '}
+                  <span className="arrival-alighting-part">
+                    {index === 0 && (
+                      <>
+                        <span className="visually-hidden">Leszállás: </span>
+                        <Icon name="goal" size={13} />
+                      </>
+                    )}
+                    {index > 0 ? `· ${part}` : part}
+                  </span>
+                </Fragment>
+              ))}
             </span>
           )}
       </div>
-      {showPinnedJourney ? (
-        <PinnedArrivalTimeDisplay arrival={arrival} now={now} />
-      ) : (
-        <TimeDisplay arrival={arrival} now={now} />
+      {!(isPinned && hasDeparted) && (
+        <TimeDisplay arrival={arrival} now={now} showStatus />
       )}
     </article>
   )
@@ -2854,11 +2864,13 @@ function TimeDisplay({
   now,
   compact = false,
   label,
+  showStatus = false,
 }: {
   arrival: Arrival
   now: number
   compact?: boolean
   label?: string
+  showStatus?: boolean
 }) {
   const minutes = Math.max(
     0,
@@ -2868,52 +2880,33 @@ function TimeDisplay({
   return (
     <div className={`time-display ${compact ? 'is-compact' : ''}`}>
       {label && <span className="time-display-label">{label}</span>}
-      <strong>{formatRelativeMinutes(minutes, compact)}</strong>
+      <strong>
+        {showStatus && <ArrivalStatusDot arrival={arrival} />}
+        {formatRelativeMinutes(minutes, compact)}
+      </strong>
       <span>{formatTime(arrival.timestamp)}</span>
     </div>
   )
 }
 
-function PinnedArrivalTimeDisplay({
-  arrival,
-  now,
-}: {
-  arrival: Arrival
-  now: number
-}) {
-  if (arrival.timestamp > now / 1000) {
-    return <TimeDisplay arrival={arrival} label="Felszállás" now={now} />
-  }
-
-  return <DestinationTimeDisplay arrival={arrival} now={now} />
-}
-
-function DestinationTimeDisplay({
-  arrival,
-  now,
-}: {
-  arrival: Arrival
-  now: number
-}) {
-  if (!arrival.destinationTimestamp) {
-    return <TimeDisplay arrival={arrival} now={now} />
-  }
-
-  const minutes = Math.max(
-    0,
-    Math.round((arrival.destinationTimestamp - now / 1000) / 60),
-  )
+function ArrivalStatusDot({ arrival }: { arrival: Arrival }) {
+  const label = arrival.uncertain
+    ? arrival.isRealtime
+      ? 'Valós idejű adat, bizonytalan'
+      : 'Menetrend szerint, bizonytalan'
+    : arrival.isRealtime
+      ? 'Valós idejű adat'
+      : 'Menetrend szerint'
 
   return (
-    <div className="time-display is-destination-time">
-      <span className="time-display-label">
-        {arrival.destinationStopName
-          ? `Érkezés: ${arrival.destinationStopName}`
-          : 'Célba érkezik'}
-      </span>
-      <strong>{formatRelativeMinutes(minutes)}</strong>
-      <span>{formatTime(arrival.destinationTimestamp)}</span>
-    </div>
+    <span
+      aria-label={label}
+      className={`arrival-status-dot ${
+        arrival.isRealtime ? 'is-realtime' : ''
+      }`}
+      role="img"
+      title={label}
+    />
   )
 }
 
@@ -4405,11 +4398,13 @@ function SettingsView({
   initialTab,
   refreshInterval,
   nightServiceVisibility,
+  showTripHeadsign,
   navPlacements,
   onApiKeyChange,
   onArrivalsPerConnectionChange,
   onRefreshIntervalChange,
   onNightServiceVisibilityChange,
+  onShowTripHeadsignChange,
   onGroupSchedulesChange,
   onNavPlacementsChange,
   onExportGroups,
@@ -4422,11 +4417,13 @@ function SettingsView({
   initialTab: SettingsTab
   refreshInterval: number
   nightServiceVisibility: NightServiceVisibility
+  showTripHeadsign: boolean
   navPlacements: NavPlacement[]
   onApiKeyChange: (value: string) => void
   onArrivalsPerConnectionChange: (value: number) => void
   onRefreshIntervalChange: (value: number) => void
   onNightServiceVisibilityChange: (value: NightServiceVisibility) => void
+  onShowTripHeadsignChange: (value: boolean) => void
   onGroupSchedulesChange: (rules: GroupScheduleRule[]) => void
   onNavPlacementsChange: (placements: NavPlacement[]) => void
   onExportGroups: () => void
@@ -4688,6 +4685,38 @@ function SettingsView({
           <p className="field-help">
             A csoport nézetében a „További érkezések megjelenítése” gombbal
             ennél is több találatot kérhetsz.
+          </p>
+        </div>
+        <div className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-card-icon muted">
+              <Icon name="train" size={19} />
+            </div>
+            <div>
+              <h2>Járat végállomása</h2>
+              <p>Látszódjon a kártyán, merre megy a járat</p>
+            </div>
+          </div>
+          <div className="interval-options">
+            <button
+              className={showTripHeadsign ? 'is-active' : ''}
+              onClick={() => onShowTripHeadsignChange(true)}
+              type="button"
+            >
+              Mutassa
+            </button>
+            <button
+              className={showTripHeadsign ? '' : 'is-active'}
+              onClick={() => onShowTripHeadsignChange(false)}
+              type="button"
+            >
+              Rejtse
+            </button>
+          </div>
+          <p className="field-help">
+            Ha van mentett leszállás, a vastag sor az marad. A végállomás
+            külön sorban jelenik meg, hogy látszódjon az irány. Ha a kettő
+            ugyanaz, nem ismétlődik.
           </p>
         </div>
         <div className="settings-card">

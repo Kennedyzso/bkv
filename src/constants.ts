@@ -49,6 +49,7 @@ export const DEFAULT_APP_STATE = {
     nightServiceVisibility: 'always' as NightServiceVisibility,
     groupSchedules: [],
     navPlacements: ['toolbar'] as NavPlacement[],
+    showTripHeadsign: false,
   },
 }
 

@@ -374,6 +374,7 @@ export function loadState(): AppState {
           savedSettings.groupSchedules,
         ).filter((rule) => groups.some((group) => group.id === rule.groupId)),
         navPlacements: normalizeNavPlacements(savedSettings.navPlacements),
+        showTripHeadsign: savedSettings.showTripHeadsign === true,
       },
     }
   } catch {
