@@ -14,9 +14,12 @@ import type {
 } from 'react'
 import {
   getArrivalsForConnection,
+  getNearbyStops,
+  getNearbyStopIds,
   filterRoutesByQuery,
   getRouteName,
   getRouteForStopTime,
+  getRouteIdForStopTime,
   getRoutes,
   getStopsForRoute,
   getStopName,
@@ -36,12 +39,26 @@ import {
   serializeGroups,
 } from './lib/storage'
 import {
+  filterNightArrivals,
+  filterNightRoutes,
+  filterNightStops,
+  isNightServiceReference,
+  isNightServiceRoute,
+} from './lib/nightService'
+import {
   ARRIVALS_LOAD_MORE_STEP,
   ARRIVALS_PER_CONNECTION_OPTIONS,
   getModeColor,
   getModeLabel,
   REFRESH_INTERVAL_OPTIONS,
 } from './constants'
+import { NearbyStopsMap } from './NearbyStopsMap'
+import {
+  minutesToTimeValue,
+  resolveScheduledGroup,
+  timeValueToMinutes,
+  WEEKDAY_OPTIONS,
+} from './lib/groupSchedule'
 import type {
   ArrivalsEntry,
   Arrival,
@@ -49,6 +66,8 @@ import type {
   CommuteGroup,
   ConnectionDepartures,
   GroupDepartures,
+  GroupScheduleRule,
+  NearbyStop,
   PinnedArrival,
   RouteReference,
   RouteStopOption,
@@ -98,7 +117,7 @@ type IconName =
   | 'trash'
   | 'train'
   | 'upload'
-  | 'menu'
+  | 'location'
   | 'pin'
 
 function Icon({
@@ -143,7 +162,12 @@ function Icon({
     pin: (
       <path d="M16 9V4h1V2H7v2h1v5c0 1.1-.9 2-2 2v2h5v5l1 1 1-1v-5h5v-2c-1.1 0-2-.9-2-2Z" />
     ),
-    menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+    location: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" />
+      </>
+    ),
     refresh: (
       <>
         <path d="M21 12a9 9 0 0 0-15.3-6.4L3 8" />
@@ -204,94 +228,12 @@ function Icon({
   )
 }
 
-function TopbarMenu({
-  onOpenQuickSearch,
-  onOpenSettings,
-}: {
-  onOpenQuickSearch: () => void
-  onOpenSettings: () => void
-}) {
-  const [isOpen, setIsOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!isOpen) {
-      return
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !menuRef.current?.contains(event.target)
-      ) {
-        setIsOpen(false)
-      }
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false)
-      }
-    }
-
-    document.addEventListener('pointerdown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isOpen])
-
-  return (
-    <div className="topbar-menu" ref={menuRef}>
-      <button
-        aria-expanded={isOpen}
-        aria-haspopup="true"
-        aria-label="Menü"
-        className={`icon-button icon-button-on-dark ${
-          isOpen ? 'is-active' : ''
-        }`}
-        onClick={() => setIsOpen((current) => !current)}
-        type="button"
-      >
-        <Icon name="menu" />
-      </button>
-      {isOpen && (
-        <div className="topbar-menu-panel" role="menu">
-          <button
-            className="topbar-menu-item"
-            onClick={() => {
-              setIsOpen(false)
-              onOpenQuickSearch()
-            }}
-            role="menuitem"
-            type="button"
-          >
-            <Icon name="search" size={18} />
-            <span>Gyors keresés</span>
-          </button>
-          <button
-            className="topbar-menu-item"
-            onClick={() => {
-              setIsOpen(false)
-              onOpenSettings()
-            }}
-            role="menuitem"
-            type="button"
-          >
-            <Icon name="settings" size={18} />
-            <span>Beállítások</span>
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
 function mapArrivalsForConnection(
   connection: SavedConnection,
   response: BkkResponse<ArrivalsEntry>,
   tripRouteIds: Record<string, string>,
   stopTimeType: 'ARRIVAL' | 'DEPARTURE' = 'DEPARTURE',
+  restrictToConnectionRoute = true,
 ): Arrival[] {
   const entry = response.data?.entry
   const routes = getRoutes(response.data?.references)
@@ -314,19 +256,35 @@ function mapArrivalsForConnection(
         return null
       }
 
-      const route = getRouteForStopTime(
-        stopTime,
-        routes,
-        connection.routeId,
-        tripRouteIds,
-      )
+      const identifiedRouteId = getRouteIdForStopTime(stopTime, tripRouteIds)
+      if (
+        restrictToConnectionRoute &&
+        identifiedRouteId &&
+        identifiedRouteId !== connection.routeId
+      ) {
+        return null
+      }
+
+      const identifiedRoute = identifiedRouteId
+        ? routes.find((route) => route.id === identifiedRouteId)
+        : undefined
+      const route =
+        identifiedRoute ??
+        getRouteForStopTime(
+          stopTime,
+          routes,
+          restrictToConnectionRoute ? connection.routeId : '',
+          tripRouteIds,
+        )
 
       return {
         id: `${connection.id}-${stopTime.tripId}`,
         connectionId: connection.id,
         tripId: stopTime.tripId,
         routeId: route?.id ?? connection.routeId,
-        routeName: route ? getRouteName(route) : connection.routeName,
+        routeName: route
+          ? getRouteName(route)
+          : connection.routeName || 'Járat',
         routeType: route?.type ?? connection.routeType,
         routeColor:
           route?.style?.color ?? route?.color ?? connection.routeColor,
@@ -430,9 +388,14 @@ function updatePinnedArrivals(
 
 function App() {
   const [appState, setAppState] = useState(loadState)
-  const [activeGroupId, setActiveGroupId] = useState<string | null>(
-    () => loadState().groups[0]?.id ?? null,
-  )
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(() => {
+    const state = loadState()
+    return resolveScheduledGroup(
+      state.groups,
+      state.settings.groupSchedules,
+      Date.now(),
+    ).groupId
+  })
   const [viewMode, setViewMode] = useState<ViewMode>('all')
   const [modal, setModal] = useState<ModalType>(null)
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
@@ -463,6 +426,12 @@ function App() {
       document.visibilityState === 'visible',
   )
   const refreshInFlight = useRef(new Set<string>())
+  const appliedScheduleKey = useRef<string | null>(null)
+  const scheduledGroup = resolveScheduledGroup(
+    appState.groups,
+    appState.settings.groupSchedules,
+    now,
+  )
 
   const activeGroup = useMemo(
     () =>
@@ -476,10 +445,50 @@ function App() {
   }, [appState])
 
   useEffect(() => {
-    if (activeGroup && activeGroup.id !== activeGroupId) {
-      setActiveGroupId(activeGroup.id)
+    const groupIds = new Set(appState.groups.map((group) => group.id))
+    const hasOrphanSchedule = appState.settings.groupSchedules.some(
+      (rule) => !groupIds.has(rule.groupId),
+    )
+    if (!hasOrphanSchedule) {
+      return
     }
-  }, [activeGroup, activeGroupId])
+
+    setAppState((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        groupSchedules: current.settings.groupSchedules.filter((rule) =>
+          current.groups.some((group) => group.id === rule.groupId),
+        ),
+      },
+    }))
+  }, [appState.groups, appState.settings.groupSchedules])
+
+  useEffect(() => {
+    if (appliedScheduleKey.current === scheduledGroup.key) {
+      return
+    }
+
+    appliedScheduleKey.current = scheduledGroup.key
+    setActiveGroupId(scheduledGroup.groupId)
+  }, [scheduledGroup.groupId, scheduledGroup.key])
+
+  useEffect(() => {
+    const groupStillExists = appState.groups.some(
+      (group) => group.id === activeGroupId,
+    )
+    if (groupStillExists || appState.groups.length === 0) {
+      return
+    }
+
+    appliedScheduleKey.current = scheduledGroup.key
+    setActiveGroupId(scheduledGroup.groupId)
+  }, [
+    activeGroupId,
+    appState.groups,
+    scheduledGroup.groupId,
+    scheduledGroup.key,
+  ])
 
   useEffect(() => {
     const validConnectionIdsByGroup = new Map(
@@ -940,10 +949,15 @@ function App() {
     return true
   }
 
-  function toggleConnectionVisibility(
+  function setConnectionsHidden(
     groupId: string,
-    connectionId: string,
+    connectionIds: string[],
+    hidden: boolean,
   ): void {
+    if (connectionIds.length === 0) {
+      return
+    }
+
     setAppState((current) => ({
       ...current,
       groups: current.groups.map((group) => {
@@ -952,10 +966,12 @@ function App() {
         }
 
         const hiddenConnectionIds = new Set(group.hiddenConnectionIds ?? [])
-        if (hiddenConnectionIds.has(connectionId)) {
-          hiddenConnectionIds.delete(connectionId)
-        } else {
-          hiddenConnectionIds.add(connectionId)
+        for (const connectionId of connectionIds) {
+          if (hidden) {
+            hiddenConnectionIds.add(connectionId)
+          } else {
+            hiddenConnectionIds.delete(connectionId)
+          }
         }
 
         return {
@@ -964,6 +980,15 @@ function App() {
         }
       }),
     }))
+  }
+
+  function toggleConnectionVisibility(
+    groupId: string,
+    connectionId: string,
+  ): void {
+    const group = appState.groups.find((candidate) => candidate.id === groupId)
+    const isHidden = group?.hiddenConnectionIds?.includes(connectionId) ?? false
+    setConnectionsHidden(groupId, [connectionId], !isHidden)
   }
 
   function removeConnection(connectionId: string): void {
@@ -995,12 +1020,25 @@ function App() {
       return
     }
 
-    const remaining = appState.groups.filter((candidate) => candidate.id !== groupId)
     setAppState((current) => ({
       ...current,
       groups: current.groups.filter((candidate) => candidate.id !== groupId),
+      settings: {
+        ...current.settings,
+        groupSchedules: current.settings.groupSchedules.filter(
+          (rule) => rule.groupId !== groupId,
+        ),
+      },
     }))
-    setActiveGroupId(remaining[0]?.id ?? null)
+    setPinnedArrivalsByGroup((current) => {
+      if (!(groupId in current)) {
+        return current
+      }
+
+      const next = { ...current }
+      delete next[groupId]
+      return next
+    })
     setDepartures((current) => {
       const next = { ...current }
       delete next[groupId]
@@ -1040,38 +1078,57 @@ function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            {!settingsOpen && !quickSearchOpen && !isApiKeyMissing && (
-              <button
-                aria-label="Adatok frissítése"
-                className={`header-refresh-button ${
-                  isRefreshing ? 'is-spinning' : ''
-                }`}
-                disabled={isRefreshing || appState.groups.length === 0}
-                onClick={() => void refreshAll()}
-                type="button"
-              >
-                <Icon name="refresh" size={18} />
-                <span>Frissítés</span>
-              </button>
-            )}
-            <TopbarMenu
-              onOpenQuickSearch={() => {
+            <button
+              aria-label="Indulások"
+              aria-pressed={!quickSearchOpen && !settingsOpen}
+              className={`icon-button icon-button-on-dark ${
+                !quickSearchOpen && !settingsOpen ? 'is-active' : ''
+              }`}
+              onClick={() => {
+                setQuickSearchOpen(false)
+                setSettingsOpen(false)
+              }}
+              type="button"
+            >
+              <Icon name="train" />
+            </button>
+            <button
+              aria-label="Gyors keresés"
+              aria-pressed={quickSearchOpen}
+              className={`icon-button icon-button-on-dark ${
+                quickSearchOpen ? 'is-active' : ''
+              }`}
+              onClick={() => {
                 setSettingsOpen(false)
                 setQuickSearchOpen(true)
               }}
-              onOpenSettings={() => openSettings()}
-            />
+              type="button"
+            >
+              <Icon name="search" />
+            </button>
+            <button
+              aria-label="Beállítások"
+              aria-pressed={settingsOpen}
+              className={`icon-button icon-button-on-dark ${
+                settingsOpen ? 'is-active' : ''
+              }`}
+              onClick={() => openSettings()}
+              type="button"
+            >
+              <Icon name="settings" />
+            </button>
           </div>
         </div>
       </header>
 
       <main className="main-content">
         {quickSearchOpen ? (
-          <QuickSearchView
+            <QuickSearchView
             apiKey={appState.settings.apiKey}
             arrivalsPerConnection={appState.settings.arrivalsPerConnection}
             onClose={() => setQuickSearchOpen(false)}
             onOpenSettings={() => openSettings('technical')}
+            showNightService={appState.settings.showNightService}
           />
         ) : settingsOpen ? (
           <SettingsView
@@ -1089,7 +1146,15 @@ function App() {
             onRefreshIntervalChange={(refreshInterval) =>
               updateSettings({ refreshInterval })
             }
+            onShowNightServiceChange={(showNightService) =>
+              updateSettings({ showNightService })
+            }
+            onGroupSchedulesChange={(groupSchedules) =>
+              updateSettings({ groupSchedules })
+            }
+            groupSchedules={appState.settings.groupSchedules}
             refreshInterval={appState.settings.refreshInterval}
+            showNightService={appState.settings.showNightService}
           />
         ) : isApiKeyMissing ? (
           <ApiKeyGate onOpenSettings={() => openSettings('technical')} />
@@ -1134,6 +1199,7 @@ function App() {
                 additionalArrivals={additionalArrivalsByGroup[activeGroup.id] ?? 0}
                 isRefreshing={isRefreshing}
                 now={now}
+                onRefresh={() => void refreshAll()}
                 onAddConnection={() => openConnectionModal()}
                 onDeleteConnection={removeConnection}
                 onDeleteGroup={() => removeGroup(activeGroup.id)}
@@ -1145,9 +1211,12 @@ function App() {
                 }
                 onTogglePin={togglePinnedArrival}
                 onToggleConnectionVisibility={toggleConnectionVisibility}
+                onSetConnectionsHidden={setConnectionsHidden}
                 departureQueryTime={departureQueryTime}
                 onDepartureQueryTimeChange={updateDepartureQueryTime}
                 pinnedArrivals={pinnedArrivalsByGroup[activeGroup.id] ?? []}
+                showNightService={appState.settings.showNightService}
+                apiKey={appState.settings.apiKey}
                 onViewModeChange={setViewMode}
                 viewMode={viewMode}
               />
@@ -1188,6 +1257,7 @@ function App() {
             openSettings('technical')
           }}
           onSave={saveConnection}
+          showNightService={appState.settings.showNightService}
         />
       )}
     </div>
@@ -1312,6 +1382,7 @@ function GroupDashboard({
   viewMode,
   now,
   isRefreshing,
+  onRefresh,
   onAddConnection,
   onDeleteConnection,
   onDeleteGroup,
@@ -1321,10 +1392,13 @@ function GroupDashboard({
   onMoveConnection,
   onTogglePin,
   onToggleConnectionVisibility,
+  onSetConnectionsHidden,
   onViewModeChange,
   departureQueryTime,
   onDepartureQueryTimeChange,
   pinnedArrivals,
+  showNightService,
+  apiKey,
 }: {
   group: CommuteGroup
   departures?: GroupDepartures
@@ -1333,6 +1407,7 @@ function GroupDashboard({
   viewMode: ViewMode
   now: number
   isRefreshing: boolean
+  onRefresh: () => void
   onAddConnection: () => void
   onDeleteConnection: (connectionId: string) => void
   onDeleteGroup: () => void
@@ -1348,19 +1423,73 @@ function GroupDashboard({
     groupId: string,
     connectionId: string,
   ) => void
+  onSetConnectionsHidden: (
+    groupId: string,
+    connectionIds: string[],
+    hidden: boolean,
+  ) => void
   onViewModeChange: (viewMode: ViewMode) => void
   departureQueryTime: number | null
   onDepartureQueryTimeChange: (timestamp: number | null) => void
   pinnedArrivals: PinnedArrival[]
+  showNightService: boolean
+  apiKey: string
 }) {
   const hasData = departures !== undefined
   const [groupedSortMode, setGroupedSortMode] =
     useState<GroupedSortMode>('earliest')
+  const [nearbyOnly, setNearbyOnly] = useState(false)
+  const [nearbyMatch, setNearbyMatch] = useState<{
+    ids: Set<string>
+    names: Set<string>
+  } | null>(null)
+  const [nearbyLoading, setNearbyLoading] = useState(false)
+  const [nearbyError, setNearbyError] = useState('')
+  const [nearbyAutoHiddenIds, setNearbyAutoHiddenIds] = useState<string[]>([])
+  const [nearbyGroupId, setNearbyGroupId] = useState(group.id)
+  const pendingNearbyRestoreRef = useRef<{
+    groupId: string
+    ids: string[]
+  } | null>(null)
+  if (nearbyGroupId !== group.id) {
+    pendingNearbyRestoreRef.current = {
+      groupId: nearbyGroupId,
+      ids: nearbyAutoHiddenIds,
+    }
+    setNearbyGroupId(group.id)
+    setNearbyOnly(false)
+    setNearbyMatch(null)
+    setNearbyAutoHiddenIds([])
+    setNearbyError('')
+  }
+
+  useEffect(() => {
+    const pending = pendingNearbyRestoreRef.current
+    if (!pending) {
+      return
+    }
+
+    pendingNearbyRestoreRef.current = null
+    onSetConnectionsHidden(pending.groupId, pending.ids, false)
+  })
   const hiddenConnectionIds = new Set(group.hiddenConnectionIds ?? [])
+  const displayedConnections = group.connections.filter(
+    (connection) =>
+      showNightService || !isNightServiceReference(connection),
+  )
+  const nearbyActive = nearbyOnly && nearbyMatch !== null
+  const hasNearbyConnection =
+    nearbyActive &&
+    displayedConnections.some((connection) =>
+      matchesNearbyStop(connection, nearbyMatch),
+    )
   const activePinnedArrivals = pinnedArrivals
     .filter(
       (arrival) =>
         !hiddenConnectionIds.has(arrival.connectionId) &&
+        displayedConnections.some(
+          (connection) => connection.id === arrival.connectionId,
+        ) &&
         isPinnedArrivalActive(arrival, now / 1000),
     )
     .sort((left, right) => {
@@ -1379,7 +1508,7 @@ function GroupDashboard({
       result,
     ]),
   )
-  const visibleDepartures = group.connections
+  const visibleDepartures = displayedConnections
     .filter((connection) => !hiddenConnectionIds.has(connection.id))
     .map((connection) => departureResultsByConnectionId.get(connection.id))
     .filter(
@@ -1388,16 +1517,135 @@ function GroupDashboard({
   const visibleArrivalsLimit = arrivalsPerConnection + additionalArrivals
   const visibleConnections = visibleDepartures.map((result) => ({
     ...result,
-    arrivals: result.arrivals.slice(0, visibleArrivalsLimit),
+    arrivals: filterNightArrivals(
+      result.arrivals,
+      showNightService,
+    ).slice(0, visibleArrivalsLimit),
   }))
-  const visibleAllArrivals = getAllArrivalsInWindow(
-    visibleDepartures,
-    visibleArrivalsLimit,
+  const visibleAllArrivals = filterNightArrivals(
+    getAllArrivalsInWindow(visibleDepartures, visibleArrivalsLimit),
+    showNightService,
   )
   const hasMoreArrivals =
     visibleDepartures.some(
       (result) => result.arrivals.length > visibleArrivalsLimit,
     ) ?? false
+
+  function restoreNearbySelection(): void {
+    onSetConnectionsHidden(group.id, nearbyAutoHiddenIds, false)
+    setNearbyAutoHiddenIds([])
+    setNearbyOnly(false)
+    setNearbyError('')
+  }
+
+  function handleConnectionToggle(connectionId: string): void {
+    const connection = displayedConnections.find(
+      (candidate) => candidate.id === connectionId,
+    )
+    const isHidden = hiddenConnectionIds.has(connectionId)
+    const isFarRoute =
+      nearbyActive &&
+      connection !== undefined &&
+      !matchesNearbyStop(connection, nearbyMatch)
+
+    if (isFarRoute && isHidden) {
+      setNearbyOnly(false)
+      setNearbyAutoHiddenIds((current) =>
+        current.filter((id) => id !== connectionId),
+      )
+      onSetConnectionsHidden(group.id, [connectionId], false)
+      return
+    }
+
+    if (nearbyAutoHiddenIds.includes(connectionId)) {
+      setNearbyAutoHiddenIds((current) =>
+        current.filter((id) => id !== connectionId),
+      )
+    }
+    onToggleConnectionVisibility(group.id, connectionId)
+  }
+
+  function applyNearbyMatch(match: {
+    ids: Set<string>
+    names: Set<string>
+  }): void {
+    const manuallyHiddenIds = new Set(
+      displayedConnections
+        .filter(
+          (connection) =>
+            hiddenConnectionIds.has(connection.id) &&
+            !nearbyAutoHiddenIds.includes(connection.id),
+        )
+        .map((connection) => connection.id),
+    )
+    const farIds = displayedConnections
+      .filter(
+        (connection) =>
+          !matchesNearbyStop(connection, match) &&
+          !manuallyHiddenIds.has(connection.id),
+      )
+      .map((connection) => connection.id)
+    const idsToShow = nearbyAutoHiddenIds.filter((id) => !farIds.includes(id))
+    const idsToHide = farIds.filter((id) => !hiddenConnectionIds.has(id))
+
+    onSetConnectionsHidden(group.id, idsToShow, false)
+    onSetConnectionsHidden(group.id, idsToHide, true)
+    setNearbyAutoHiddenIds(farIds)
+    setNearbyMatch(match)
+    setNearbyOnly(true)
+  }
+
+  async function locateNearbyStops(forceFresh: boolean): Promise<void> {
+    if (!hasApiKey(apiKey)) {
+      setNearbyError(
+        'A kereséshez előbb add meg a BKK API-kulcsot a beállításokban.',
+      )
+      return
+    }
+
+    if (!navigator.geolocation) {
+      setNearbyError('Ez a böngésző nem támogatja a helymeghatározást.')
+      return
+    }
+
+    setNearbyLoading(true)
+    setNearbyError('')
+
+    try {
+      const position = await requestCurrentPosition(forceFresh ? 0 : 15_000)
+      const match = await getNearbyStopIds(
+        position.coords.latitude,
+        position.coords.longitude,
+        apiKey,
+      )
+      applyNearbyMatch(match)
+    } catch (error) {
+      if (!nearbyOnly) {
+        setNearbyOnly(false)
+        setNearbyMatch(null)
+      }
+      setNearbyError(
+        error instanceof Error
+          ? error.message
+          : 'A közeli megállók lekérése nem sikerült.',
+      )
+    } finally {
+      setNearbyLoading(false)
+    }
+  }
+
+  async function toggleNearbyStops(): Promise<void> {
+    if (nearbyOnly) {
+      restoreNearbySelection()
+      return
+    }
+
+    await locateNearbyStops(false)
+  }
+
+  async function refreshNearbyStops(): Promise<void> {
+    await locateNearbyStops(true)
+  }
 
   return (
     <section className="group-dashboard">
@@ -1426,7 +1674,9 @@ function GroupDashboard({
           <p className="group-meta">
             {group.connections.length === 0
               ? 'Adj hozzá járatokat és megállókat'
-              : `${group.connections.length} figyelt járat és megálló`}
+              : displayedConnections.length === 0
+                ? 'Az éjszakai járatok rejtve vannak'
+                : `${displayedConnections.length} figyelt járat és megálló`}
           </p>
         </div>
         <button className="add-connection-button" onClick={onAddConnection} type="button">
@@ -1449,6 +1699,17 @@ function GroupDashboard({
             <Icon name="plus" size={17} />
             Járat és megálló hozzáadása
           </button>
+        </div>
+      ) : displayedConnections.length === 0 ? (
+        <div className="empty-group">
+          <div className="empty-group-icon">
+            <Icon name="clock" size={24} />
+          </div>
+          <h3>Az éjszakai járatok rejtve vannak</h3>
+          <p>
+            Ebben a csoportban csak éjszakai járatok vannak. A Beállítások
+            megjelenítés lapján újra megjelenítheted őket.
+          </p>
         </div>
       ) : (
         <>
@@ -1476,11 +1737,14 @@ function GroupDashboard({
           </div>
 
           <ConnectionVisibilityFilter
-            connections={group.connections}
+            connections={displayedConnections}
             hiddenConnectionIds={hiddenConnectionIds}
-            onToggle={(connectionId) =>
-              onToggleConnectionVisibility(group.id, connectionId)
-            }
+            nearbyError={nearbyError}
+            nearbyLoading={nearbyLoading}
+            nearbyOnly={nearbyOnly}
+            onRefreshNearby={() => void refreshNearbyStops()}
+            onToggle={handleConnectionToggle}
+            onToggleNearby={() => void toggleNearbyStops()}
           />
 
           <DepartureTimePicker
@@ -1493,6 +1757,7 @@ function GroupDashboard({
             departures={departures}
             hasData={hasData}
             isRefreshing={isRefreshing}
+            onRefresh={onRefresh}
           />
 
           {activePinnedArrivals.length > 0 && (
@@ -1513,12 +1778,21 @@ function GroupDashboard({
           {hasData && visibleDepartures.length === 0 ? (
             <div className="no-arrivals">
               <div className="no-arrivals-icon">
-                <Icon name="eye" size={23} />
+                <Icon name={
+                  nearbyActive && !hasNearbyConnection
+                    ? 'location'
+                    : 'eye'
+                } size={23} />
               </div>
-              <strong>Minden járat el van rejtve</strong>
+              <strong>
+                {nearbyActive && !hasNearbyConnection
+                  ? 'Nincs közeli figyelt megálló'
+                  : 'Minden járat el van rejtve'}
+              </strong>
               <p>
-                A lenyíló listában jelöld be azokat a járatokat, amelyeket
-                látni szeretnél.
+                {nearbyActive && !hasNearbyConnection
+                  ? 'A közeledben egyik mentett megálló sem található. Kapcsold ki a közeli szűrést, ha az összes járatot látni szeretnéd.'
+                  : 'A lenyíló listában jelöld be azokat a járatokat, amelyeket látni szeretnél.'}
               </p>
             </div>
           ) : viewMode === 'all' ? (
@@ -1574,11 +1848,40 @@ function DepartureTimePicker({
   const maxPlanningTimestamp = Math.floor(maxPlanningTime / 1000)
   const committedValue = value === null ? '' : formatDateTimeInput(value * 1000)
   const [draftValue, setDraftValue] = useState(committedValue)
+  const [isOpen, setIsOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement>(null)
   const hasDraftChanges = draftValue !== committedValue
 
   useEffect(() => {
     setDraftValue(committedValue)
   }, [committedValue])
+
+  useEffect(() => {
+    if (!isOpen) {
+      return
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !pickerRef.current?.contains(event.target)
+      ) {
+        setIsOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false)
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isOpen])
 
   function commitDraft(): void {
     const timestamp = parseDateTimeInput(draftValue)
@@ -1616,62 +1919,72 @@ function DepartureTimePicker({
 
   return (
     <div
-      className={`departure-time-picker ${
-        isPlanning ? 'is-planning' : ''
-      }`}
+      className={`departure-time-picker ${isPlanning ? 'is-planning' : ''}`}
+      ref={pickerRef}
     >
-      <div className="departure-time-summary">
-        <Icon name="clock" size={18} />
-        <div>
-          <strong>{isPlanning ? 'Tervezett indulások' : 'Élő indulások'}</strong>
-          <span>
-            {value !== null
-              ? formatPlanningDateTime(value)
-              : 'A következő járatok mostantól'}
-          </span>
-        </div>
-      </div>
-      <label className="departure-time-field">
-        <span>Indulás ettől</span>
-        <input
-          aria-label="Indulások kezdő időpontja"
-          autoComplete="off"
-          max={formatDateTimeInput(maxPlanningTime)}
-          min={formatDateTimeInput(now)}
-          onBlur={commitDraft}
-          onChange={(event) => handleDraftChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              commitDraft()
-            }
-          }}
-          type="datetime-local"
-          value={draftValue}
-        />
-      </label>
-      {(hasDraftChanges || isPlanning) && (
-        <div className="departure-time-actions">
-          {hasDraftChanges && (
-            <button
-              className="departure-time-apply"
-              onClick={commitDraft}
-              type="button"
-            >
-              Alkalmaz
-            </button>
-          )}
-          {isPlanning && (
-            <button
-              aria-label="Visszaállítás élő indulásokra"
-              className="departure-time-reset"
-              onClick={() => {
-                setDraftValue('')
-                onChange(null)
+      <button
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        className={`departure-time-toggle ${isOpen ? 'is-open' : ''}`}
+        onClick={() => setIsOpen((current) => !current)}
+        type="button"
+      >
+        <Icon name="clock" size={16} />
+        <span>{isPlanning ? 'Tervezett indulások' : 'Élő indulások'}</span>
+        <span className="departure-time-status">
+          {value !== null ? formatPlanningDateTime(value) : 'mostantól'}
+        </span>
+        <Icon name="chevron" size={15} />
+      </button>
+      {isOpen && (
+        <div
+          aria-label="Indulás időpontja"
+          className="departure-time-menu"
+          role="dialog"
+        >
+          <label className="departure-time-field">
+            <span>Indulás ettől</span>
+            <input
+              aria-label="Indulások kezdő időpontja"
+              autoComplete="off"
+              max={formatDateTimeInput(maxPlanningTime)}
+              min={formatDateTimeInput(now)}
+              onBlur={commitDraft}
+              onChange={(event) => handleDraftChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  commitDraft()
+                }
               }}
-              type="button"
-            >
-              Most
-            </button>
+              type="datetime-local"
+              value={draftValue}
+            />
+          </label>
+          {(hasDraftChanges || isPlanning) && (
+            <div className="departure-time-actions">
+              {hasDraftChanges && (
+                <button
+                  className="departure-time-apply"
+                  onClick={commitDraft}
+                  type="button"
+                >
+                  Alkalmaz
+                </button>
+              )}
+              {isPlanning && (
+                <button
+                  aria-label="Visszaállítás élő indulásokra"
+                  className="departure-time-reset"
+                  onClick={() => {
+                    setDraftValue('')
+                    onChange(null)
+                  }}
+                  type="button"
+                >
+                  Most
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1683,23 +1996,36 @@ function DataStatus({
   departures,
   hasData,
   isRefreshing,
+  onRefresh,
 }: {
   departures?: GroupDepartures
   hasData: boolean
   isRefreshing: boolean
+  onRefresh: () => void
 }) {
   return (
     <div className="data-status">
       <span className={`status-dot ${isRefreshing ? 'is-loading' : ''}`} />
-      <span>
-        {isRefreshing
-          ? 'Adatok frissítése…'
-          : hasData && departures
-            ? `Frissítve ${formatRelativeUpdate(departures.updatedAt)}`
-            : 'Élő indulások betöltése'}
+      <span className="data-status-copy">
+        <span>
+          {isRefreshing
+            ? 'Adatok frissítése…'
+            : hasData && departures
+              ? `Frissítve ${formatRelativeUpdate(departures.updatedAt)}`
+              : 'Élő indulások betöltése'}
+        </span>
+        <span className="status-separator">·</span>
+        <span>Automatikusan frissül, amíg nyitva van</span>
       </span>
-      <span className="status-separator">·</span>
-      <span>Automatikusan frissül, amíg nyitva van</span>
+      <button
+        className={`data-status-refresh ${isRefreshing ? 'is-spinning' : ''}`}
+        disabled={isRefreshing}
+        onClick={onRefresh}
+        type="button"
+      >
+        <Icon name="refresh" size={15} />
+        Frissítés
+      </button>
     </div>
   )
 }
@@ -1739,16 +2065,20 @@ function PinnedArrivalsView({
 
 function AllArrivalsView({
   arrivals,
+  emptyMessage = 'Az elkövetkező 90 percben nincs találat a figyelt járatokra.',
   heading = 'Legkorábban érkezik',
   now,
   isRefreshing,
+  onSelectArrival,
   onTogglePin,
   pinnedArrivalIds,
 }: {
   arrivals: Arrival[]
+  emptyMessage?: string
   heading?: string
   now: number
   isRefreshing: boolean
+  onSelectArrival?: (arrival: Arrival) => void
   onTogglePin?: (arrival: Arrival) => void
   pinnedArrivalIds?: Set<string>
 }) {
@@ -1763,7 +2093,7 @@ function AllArrivalsView({
           <Icon name="clock" size={23} />
         </div>
         <strong>Nincs közelgő érkezés</strong>
-        <p>Az elkövetkező 90 percben nincs találat a figyelt járatokra.</p>
+        <p>{emptyMessage}</p>
       </div>
     )
   }
@@ -1780,6 +2110,9 @@ function AllArrivalsView({
           isFirst={index === 0}
           key={arrival.id}
           now={now}
+          onSelect={
+            onSelectArrival ? () => onSelectArrival(arrival) : undefined
+          }
           onTogglePin={
             onTogglePin ? () => onTogglePin(arrival) : undefined
           }
@@ -1790,14 +2123,34 @@ function AllArrivalsView({
   )
 }
 
+function matchesNearbyStop(
+  connection: SavedConnection,
+  nearby: { ids: Set<string>; names: Set<string> },
+): boolean {
+  return (
+    nearby.ids.has(connection.stopId) ||
+    nearby.names.has(connection.stopName.trim().toLocaleLowerCase('hu-HU'))
+  )
+}
+
 function ConnectionVisibilityFilter({
   connections,
   hiddenConnectionIds,
+  nearbyError,
+  nearbyLoading,
+  nearbyOnly,
+  onRefreshNearby,
   onToggle,
+  onToggleNearby,
 }: {
   connections: SavedConnection[]
   hiddenConnectionIds: Set<string>
+  nearbyError: string
+  nearbyLoading: boolean
+  nearbyOnly: boolean
+  onRefreshNearby: () => void
   onToggle: (connectionId: string) => void
+  onToggleNearby: () => void
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const filterRef = useRef<HTMLDivElement>(null)
@@ -1872,6 +2225,38 @@ function ConnectionVisibilityFilter({
                 Összes
               </button>
             )}
+          </div>
+          <div className="connection-filter-nearby-row">
+            <label className="connection-filter-option connection-filter-nearby">
+              <input
+                checked={nearbyOnly}
+                disabled={nearbyLoading}
+                onChange={onToggleNearby}
+                type="checkbox"
+              />
+              <Icon name="location" size={16} />
+              <span className="connection-filter-copy">
+                <strong>Csak a közeli megállók</strong>
+                <span>
+                  {nearbyLoading
+                    ? 'Helyzet keresése…'
+                    : nearbyError ||
+                      'A közeledben lévő figyelt járatok'}
+                </span>
+              </span>
+            </label>
+            <button
+              aria-label="Helyzet frissítése"
+              className={`connection-filter-nearby-refresh ${
+                nearbyLoading ? 'is-spinning' : ''
+              }`}
+              disabled={nearbyLoading}
+              onClick={onRefreshNearby}
+              title="Helyzet frissítése"
+              type="button"
+            >
+              <Icon name="refresh" size={15} />
+            </button>
           </div>
           <div className="connection-filter-options">
             {connections.map((connection) => (
@@ -2059,7 +2444,6 @@ function ConnectionCard({
             type={connection.routeType}
           />
           <div>
-            <h3>{connection.routeName}</h3>
             <p>
               {connection.stopName}
               {connection.destinationStopName
@@ -2172,6 +2556,7 @@ function ArrivalCard({
   now,
   isFirst,
   isPinned = false,
+  onSelect,
   onTogglePin,
   showPinnedJourney = false,
 }: {
@@ -2179,6 +2564,7 @@ function ArrivalCard({
   now: number
   isFirst: boolean
   isPinned?: boolean
+  onSelect?: () => void
   onTogglePin?: () => void
   showPinnedJourney?: boolean
 }) {
@@ -2186,7 +2572,24 @@ function ArrivalCard({
   const hasReachedBoardingStop = arrival.timestamp <= now / 1000
 
   return (
-    <article className={`arrival-card ${isFirst ? 'is-first' : ''}`}>
+    <article
+      className={`arrival-card ${isFirst ? 'is-first' : ''} ${
+        onSelect ? 'is-selectable' : ''
+      }`}
+      onClick={onSelect}
+      onKeyDown={
+        onSelect
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onSelect()
+              }
+            }
+          : undefined
+      }
+      role={onSelect ? 'button' : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+    >
       <div className="arrival-route-column">
         <RouteBadge
           color={color}
@@ -2194,7 +2597,6 @@ function ArrivalCard({
           textColor={arrival.routeTextColor}
           type={arrival.routeType}
         />
-        {isFirst && <span className="first-label">Következő</span>}
         {onTogglePin && (
           <button
             aria-label={
@@ -2583,6 +2985,7 @@ function ConnectionModal({
   onClose,
   onOpenSettings,
   onSave,
+  showNightService,
 }: {
   apiKey: string
   editingConnection?: SavedConnection
@@ -2590,6 +2993,7 @@ function ConnectionModal({
   onClose: () => void
   onOpenSettings: () => void
   onSave: (connection: SavedConnection) => boolean
+  showNightService: boolean
 }) {
   const isEditing = editingConnection !== undefined
   const [routeQuery, setRouteQuery] = useState(
@@ -2828,10 +3232,14 @@ function ConnectionModal({
               query={routeQuery}
               searching={searching}
             />
-            {routeResults.length > 0 && (
+            {routeResults.length > 0 &&
+              filterNightRoutes(routeResults, showNightService).length === 0 && (
+                <p className="field-help">Az éjszakai járatok rejtve vannak.</p>
+              )}
+            {filterNightRoutes(routeResults, showNightService).length > 0 && (
               <SearchResultList
                 emptyLabel="Nem találtam járatot."
-                items={routeResults}
+                items={filterNightRoutes(routeResults, showNightService)}
                 renderItem={(route) => (
                   <SearchRouteResult
                     isSelected={selectedRoute?.id === route.id}
@@ -3203,16 +3611,50 @@ function Modal({
   )
 }
 
+function requestCurrentPosition(
+  maximumAge = 15_000,
+): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, (positionError) => {
+      if (positionError.code === positionError.PERMISSION_DENIED) {
+        reject(new Error('A helymeghatározás nincs engedélyezve.'))
+        return
+      }
+
+      if (positionError.code === positionError.TIMEOUT) {
+        reject(new Error('A helymeghatározás túl sokáig tartott.'))
+        return
+      }
+
+      reject(new Error('A helyzet jelenleg nem érhető el.'))
+    }, {
+      enableHighAccuracy: true,
+      maximumAge,
+      timeout: 12_000,
+    })
+  })
+}
+
+function formatDistance(meters: number): string {
+  if (meters < 1000) {
+    return `${Math.round(meters)} m`
+  }
+
+  return `${(meters / 1000).toFixed(1).replace('.', ',')} km`
+}
+
 function QuickSearchView({
   apiKey,
   arrivalsPerConnection,
   onClose,
   onOpenSettings,
+  showNightService,
 }: {
   apiKey: string
   arrivalsPerConnection: number
   onClose: () => void
   onOpenSettings: () => void
+  showNightService: boolean
 }) {
   const [routeQuery, setRouteQuery] = useState('')
   const [routeResults, setRouteResults] = useState<RouteReference[]>([])
@@ -3226,11 +3668,48 @@ function QuickSearchView({
   const [loadingStops, setLoadingStops] = useState(false)
   const [loadingArrivals, setLoadingArrivals] = useState(false)
   const [additionalArrivals, setAdditionalArrivals] = useState(0)
+  const [nearbyStops, setNearbyStops] = useState<NearbyStop[]>([])
+  const [selectedNearbyStop, setSelectedNearbyStop] = useState<NearbyStop>()
+  const [selectedNearbyRoute, setSelectedNearbyRoute] =
+    useState<RouteReference>()
+  const [nearbyArrivals, setNearbyArrivals] = useState<Arrival[]>([])
+  const [locatingNearbyStops, setLocatingNearbyStops] = useState(false)
+  const [loadingNearbyArrivals, setLoadingNearbyArrivals] = useState(false)
+  const [userLocation, setUserLocation] = useState<{
+    latitude: number
+    longitude: number
+  }>()
   const [error, setError] = useState('')
   const [now, setNow] = useState(() => Date.now())
+  const routeSearchRequestId = useRef(0)
   const visibleArrivalsLimit = arrivalsPerConnection + additionalArrivals
-  const visibleArrivals = arrivals.slice(0, visibleArrivalsLimit)
-  const hasMoreArrivals = arrivals.length > visibleArrivalsLimit
+  const visibleRouteResults = filterNightRoutes(routeResults, showNightService)
+  const visibleNearbyStops = filterNightStops(nearbyStops, showNightService)
+  const visibleSelectedRoute =
+    selectedRoute &&
+    (showNightService || !isNightServiceRoute(selectedRoute))
+      ? selectedRoute
+      : undefined
+  const visibleSelectedNearbyStop = visibleNearbyStops.find(
+    (stop) => stop.id === selectedNearbyStop?.id,
+  )
+  const visibleSelectedNearbyRoute =
+    selectedNearbyRoute &&
+    visibleSelectedNearbyStop &&
+    (showNightService || !isNightServiceRoute(selectedNearbyRoute))
+      ? selectedNearbyRoute
+      : undefined
+  const activeArrivals = filterNightArrivals(
+    visibleSelectedNearbyStop ? nearbyArrivals : arrivals,
+    showNightService,
+  ).filter((arrival) =>
+    visibleSelectedNearbyRoute
+      ? arrival.routeId === visibleSelectedNearbyRoute.id ||
+        arrival.routeName === getRouteName(visibleSelectedNearbyRoute)
+      : true,
+  )
+  const visibleArrivals = activeArrivals.slice(0, visibleArrivalsLimit)
+  const hasMoreArrivals = activeArrivals.length > visibleArrivalsLimit
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 10_000)
@@ -3341,6 +3820,161 @@ function QuickSearchView({
     }
   }, [apiKey, selectedRoute, selectedStop])
 
+  useEffect(() => {
+    if (!selectedNearbyStop || !hasApiKey(apiKey)) {
+      setNearbyArrivals([])
+      setLoadingNearbyArrivals(false)
+      return
+    }
+
+    let cancelled = false
+    const connection: SavedConnection = {
+      id: `nearby-${selectedNearbyStop.id}`,
+      routeId: '',
+      routeName: '',
+      routeType: 'BUS',
+      stopId: selectedNearbyStop.id,
+      stopName: getStopName(selectedNearbyStop),
+    }
+
+    setNearbyArrivals([])
+    setAdditionalArrivals(0)
+    setLoadingNearbyArrivals(true)
+    setError('')
+
+    void Promise.all([
+      getArrivalsForConnection(connection, apiKey, { includeRoute: false }),
+      getTripRouteIdsForStop(connection.stopId, apiKey),
+    ])
+      .then(([response, tripRouteIds]) => {
+        if (!cancelled) {
+          setNearbyArrivals(
+            mapArrivalsForConnection(
+              connection,
+              response,
+              tripRouteIds,
+              'DEPARTURE',
+              false,
+            ),
+          )
+        }
+      })
+      .catch((arrivalError) => {
+        if (!cancelled) {
+          setError(getErrorMessage(arrivalError))
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingNearbyArrivals(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [apiKey, selectedNearbyStop])
+
+  function clearRouteSelection(): void {
+    setSelectedRoute(undefined)
+    setRouteStops(undefined)
+    setSelectedDirectionId('')
+    setSelectedStop(undefined)
+    setArrivals([])
+  }
+
+  function clearRouteResults(): void {
+    routeSearchRequestId.current += 1
+    clearRouteSelection()
+    setRouteResults([])
+    setHasSearched(false)
+    setSearching(false)
+    setAdditionalArrivals(0)
+  }
+
+  function clearNearbyStop(): void {
+    setSelectedNearbyStop(undefined)
+    setSelectedNearbyRoute(undefined)
+    setNearbyArrivals([])
+    setAdditionalArrivals(0)
+  }
+
+  function clearNearbyResults(): void {
+    clearNearbyStop()
+    setNearbyStops([])
+    setUserLocation(undefined)
+  }
+
+  function selectNearbyStop(stop: NearbyStop): void {
+    if (selectedNearbyStop?.id === stop.id) {
+      clearNearbyStop()
+      return
+    }
+
+    clearRouteSelection()
+    setSelectedNearbyRoute(undefined)
+    setSelectedNearbyStop(stop)
+    setAdditionalArrivals(0)
+  }
+
+  function selectNearbyRoute(route: RouteReference, stop: NearbyStop): void {
+    clearRouteSelection()
+    setAdditionalArrivals(0)
+
+    if (selectedNearbyStop?.id !== stop.id) {
+      setSelectedNearbyStop(stop)
+      setSelectedNearbyRoute(route)
+      return
+    }
+
+    setSelectedNearbyRoute((current) =>
+      current?.id === route.id ? undefined : route,
+    )
+  }
+
+  async function findNearbyStops(): Promise<void> {
+    if (!hasApiKey(apiKey)) {
+      setError('A kereséshez előbb add meg a BKK API-kulcsot a beállításokban.')
+      return
+    }
+
+    if (!navigator.geolocation) {
+      setError('Ez a böngésző nem támogatja a helymeghatározást.')
+      return
+    }
+
+    clearRouteResults()
+    setLocatingNearbyStops(true)
+    setError('')
+
+    try {
+      const position = await requestCurrentPosition()
+      setUserLocation({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      })
+      const stops = await getNearbyStops(
+        position.coords.latitude,
+        position.coords.longitude,
+        apiKey,
+      )
+      setNearbyStops(stops)
+      if (stops.length === 0) {
+        setError('A közeledben nem találtam megállót.')
+      }
+    } catch (locationError) {
+      setNearbyStops([])
+      setUserLocation(undefined)
+      setError(
+        locationError instanceof Error
+          ? locationError.message
+          : 'A közeli megállók lekérése nem sikerült.',
+      )
+    } finally {
+      setLocatingNearbyStops(false)
+    }
+  }
+
   async function search(query: string): Promise<void> {
     if (!query.trim()) {
       setHasSearched(false)
@@ -3353,18 +3987,27 @@ function QuickSearchView({
       return
     }
 
+    clearNearbyResults()
+    const requestId = ++routeSearchRequestId.current
     setSearching(true)
     setHasSearched(true)
     setError('')
     try {
       const response = await searchTransit(query, apiKey)
+      if (requestId !== routeSearchRequestId.current) {
+        return
+      }
       setRouteResults(
         filterRoutesByQuery(getRoutes(response.data?.references), query),
       )
     } catch (searchError) {
-      setError(getErrorMessage(searchError))
+      if (requestId === routeSearchRequestId.current) {
+        setError(getErrorMessage(searchError))
+      }
     } finally {
-      setSearching(false)
+      if (requestId === routeSearchRequestId.current) {
+        setSearching(false)
+      }
     }
   }
 
@@ -3378,7 +4021,7 @@ function QuickSearchView({
         <p className="eyebrow">Gyors elérés</p>
         <h1>Gyors keresés</h1>
         <p>
-          Keress egy járatot, válaszd ki az irányt és a megállót. A keresés
+          Keress egy járatot, vagy listázd a közeli megállókat. A keresés
           eredményeit nem mentjük el csoportként.
         </p>
       </div>
@@ -3414,14 +4057,117 @@ function QuickSearchView({
               query={routeQuery}
               searching={searching}
             />
+            <button
+              className="secondary-button nearby-stops-button"
+              disabled={locatingNearbyStops}
+              onClick={() => void findNearbyStops()}
+              type="button"
+            >
+              <Icon name="location" size={16} />
+              {locatingNearbyStops
+                ? 'Helyzet keresése…'
+                : 'Közeli megállók'}
+            </button>
+            {nearbyStops.length > 0 && visibleNearbyStops.length === 0 && (
+              <p className="field-help">
+                A közeli megállók csak éjszakai járatokat szolgálnak ki, ezért
+                rejtve vannak.
+              </p>
+            )}
+            {visibleNearbyStops.length > 0 && (
+              <>
+                <NearbyStopsMap
+                  onClear={clearNearbyStop}
+                  onSelect={selectNearbyStop}
+                  selectedStopId={visibleSelectedNearbyStop?.id}
+                  stops={visibleNearbyStops}
+                  userLocation={userLocation}
+                />
+                {visibleSelectedNearbyStop && (
+                  <button
+                    className="nearby-stops-show-all"
+                    onClick={clearNearbyStop}
+                    type="button"
+                  >
+                    Összes megálló
+                  </button>
+                )}
+                <div className="nearby-stop-list">
+                {(visibleSelectedNearbyStop
+                  ? [visibleSelectedNearbyStop]
+                  : visibleNearbyStops
+                ).map((stop) => (
+                  <div
+                    className={`nearby-stop-result ${
+                      selectedNearbyStop?.id === stop.id ? 'is-selected' : ''
+                    }`}
+                    key={stop.id}
+                  >
+                    <button
+                      className="nearby-stop-select"
+                      onClick={() => selectNearbyStop(stop)}
+                      type="button"
+                    >
+                      <span className="nearby-stop-copy">
+                        <strong>{getStopName(stop)}</strong>
+                      </span>
+                      <span className="nearby-stop-distance">
+                        {formatDistance(stop.distanceMeters)}
+                      </span>
+                    </button>
+                    {stop.routes.length > 0 && (
+                      <span className="nearby-stop-routes">
+                        {stop.routes.map((route) => {
+                          const isRouteSelected =
+                            selectedNearbyStop?.id === stop.id &&
+                            visibleSelectedNearbyRoute?.id === route.id
+
+                          return (
+                            <button
+                              aria-pressed={isRouteSelected}
+                              className={`nearby-stop-route-button ${
+                                isRouteSelected ? 'is-selected' : ''
+                              }`}
+                              key={route.id}
+                              onClick={() => selectNearbyRoute(route, stop)}
+                              type="button"
+                            >
+                              <RouteBadge
+                                color={getModeColor(
+                                  route.type ?? 'BUS',
+                                  route.style?.color ?? route.color,
+                                )}
+                                name={getRouteName(route)}
+                                textColor={
+                                  route.style?.icon?.textColor ??
+                                  route.textColor
+                                }
+                                type={route.type ?? 'BUS'}
+                              />
+                            </button>
+                          )
+                        })}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              </>
+            )}
             {hasSearched && (
               <SearchResultList
-                emptyLabel="Nem találtam járatot."
-                items={routeResults}
+                emptyLabel={
+                  routeResults.length > 0
+                    ? 'Az éjszakai járatok rejtve vannak.'
+                    : 'Nem találtam járatot.'
+                }
+                items={visibleRouteResults}
                 renderItem={(route) => (
                   <SearchRouteResult
                     isSelected={selectedRoute?.id === route.id}
                     onClick={() => {
+                      setSelectedNearbyStop(undefined)
+                      setNearbyArrivals([])
                       setSelectedRoute(route)
                       setRouteStops(undefined)
                       setSelectedDirectionId('')
@@ -3435,13 +4181,13 @@ function QuickSearchView({
                 )}
               />
             )}
-            {selectedRoute && (
+            {visibleSelectedRoute && (
               <div className="selection-summary">
                 <Icon name="check" size={15} />
-                {getRouteName(selectedRoute)} kiválasztva
+                {getRouteName(visibleSelectedRoute)} kiválasztva
               </div>
             )}
-            {selectedRoute && (
+            {visibleSelectedRoute && (
               <RouteDirectionSelect
                 directions={routeStops?.directions ?? []}
                 loading={loadingStops}
@@ -3452,7 +4198,7 @@ function QuickSearchView({
                 selectedValue={selectedDirectionId}
               />
             )}
-            {selectedRoute && selectedDirectionId && (
+            {visibleSelectedRoute && selectedDirectionId && (
               <RouteStopsSelect
                 loading={loadingStops}
                 onChange={(value) =>
@@ -3468,7 +4214,8 @@ function QuickSearchView({
             )}
           </div>
 
-          {selectedStop && (
+          {((selectedStop && visibleSelectedRoute) ||
+            visibleSelectedNearbyStop) && (
             <div className="settings-card quick-search-results-card">
               <div className="settings-card-heading">
                 <div className="settings-card-icon muted">
@@ -3477,16 +4224,58 @@ function QuickSearchView({
                 <div>
                   <h2>Következő indulások</h2>
                   <p>
-                    {getRouteName(selectedRoute!)} ·{' '}
-                    {getStopName(selectedStop.stop)}
+                    {visibleSelectedNearbyStop
+                      ? visibleSelectedNearbyRoute
+                        ? `${getStopName(visibleSelectedNearbyStop)} · ${getRouteName(visibleSelectedNearbyRoute)}`
+                        : getStopName(visibleSelectedNearbyStop)
+                      : `${getRouteName(visibleSelectedRoute!)} · ${getStopName(selectedStop!.stop)}`}
                   </p>
                 </div>
               </div>
+              {visibleSelectedNearbyRoute && (
+                <button
+                  className="nearby-stops-show-all"
+                  onClick={() => setSelectedNearbyRoute(undefined)}
+                  type="button"
+                >
+                  Összes járat
+                </button>
+              )}
               <AllArrivalsView
                 arrivals={visibleArrivals}
+                emptyMessage={
+                  visibleSelectedNearbyStop
+                    ? visibleSelectedNearbyRoute
+                      ? 'Ehhez a járathoz nincs közelgő indulás ebből a megállóból.'
+                      : 'Ebből a megállóból nincs közelgő indulás.'
+                    : undefined
+                }
                 heading="Következő indulások"
-                isRefreshing={loadingArrivals}
+                isRefreshing={
+                  visibleSelectedNearbyStop
+                    ? loadingNearbyArrivals
+                    : loadingArrivals
+                }
                 now={now}
+                onSelectArrival={
+                  visibleSelectedNearbyStop
+                    ? (arrival) => {
+                        const route =
+                          visibleSelectedNearbyStop.routes.find(
+                            (item) =>
+                              item.id === arrival.routeId ||
+                              getRouteName(item) === arrival.routeName,
+                          ) ?? {
+                            id: arrival.routeId,
+                            shortName: arrival.routeName,
+                            type: arrival.routeType,
+                            color: arrival.routeColor,
+                            textColor: arrival.routeTextColor,
+                          }
+                        selectNearbyRoute(route, visibleSelectedNearbyStop)
+                      }
+                    : undefined
+                }
               />
               {hasMoreArrivals && (
                 <button
@@ -3516,11 +4305,15 @@ function SettingsView({
   apiKey,
   arrivalsPerConnection,
   groups,
+  groupSchedules,
   initialTab,
   refreshInterval,
+  showNightService,
   onApiKeyChange,
   onArrivalsPerConnectionChange,
   onRefreshIntervalChange,
+  onShowNightServiceChange,
+  onGroupSchedulesChange,
   onClose,
   onExportGroups,
   onImportGroups,
@@ -3528,11 +4321,15 @@ function SettingsView({
   apiKey: string
   arrivalsPerConnection: number
   groups: CommuteGroup[]
+  groupSchedules: GroupScheduleRule[]
   initialTab: SettingsTab
   refreshInterval: number
+  showNightService: boolean
   onApiKeyChange: (value: string) => void
   onArrivalsPerConnectionChange: (value: number) => void
   onRefreshIntervalChange: (value: number) => void
+  onShowNightServiceChange: (value: boolean) => void
+  onGroupSchedulesChange: (rules: GroupScheduleRule[]) => void
   onClose: () => void
   onExportGroups: () => void
   onImportGroups: (file: File) => Promise<number>
@@ -3724,6 +4521,7 @@ function SettingsView({
           </div>
         </>
       ) : (
+        <>
         <div className="settings-card">
           <div className="settings-card-heading">
             <div className="settings-card-icon muted">
@@ -3753,6 +4551,44 @@ function SettingsView({
             ennél is több találatot kérhetsz.
           </p>
         </div>
+        <div className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-card-icon muted">
+              <Icon name="clock" size={19} />
+            </div>
+            <div>
+              <h2>Éjszakai járatok és megállók</h2>
+              <p>A 900-as buszok és a csak ezeket szolgáló megállók</p>
+            </div>
+          </div>
+          <div className="interval-options">
+            <button
+              className={showNightService ? 'is-active' : ''}
+              onClick={() => onShowNightServiceChange(true)}
+              type="button"
+            >
+              Mutassa
+            </button>
+            <button
+              className={showNightService ? '' : 'is-active'}
+              onClick={() => onShowNightServiceChange(false)}
+              type="button"
+            >
+              Rejtse
+            </button>
+          </div>
+          <p className="field-help">
+            Rejtéskor a nappali megállók megmaradnak, az éjszakai járataik
+            nélkül. A mentett éjszakai járatok a beállítás bekapcsolásakor
+            újra megjelennek.
+          </p>
+        </div>
+        <GroupScheduleSettings
+          groups={groups}
+          onChange={onGroupSchedulesChange}
+          rules={groupSchedules}
+        />
+        </>
       )}
 
       <div className="info-card">
@@ -3763,6 +4599,175 @@ function SettingsView({
         </p>
       </div>
     </section>
+  )
+}
+
+function GroupScheduleSettings({
+  groups,
+  rules,
+  onChange,
+}: {
+  groups: CommuteGroup[]
+  rules: GroupScheduleRule[]
+  onChange: (rules: GroupScheduleRule[]) => void
+}) {
+  function updateRule(
+    ruleId: string,
+    patch: Partial<GroupScheduleRule>,
+  ): void {
+    onChange(
+      rules.map((rule) => (rule.id === ruleId ? { ...rule, ...patch } : rule)),
+    )
+  }
+
+  function addRule(): void {
+    const groupId = groups[0]?.id
+    if (!groupId) {
+      return
+    }
+
+    onChange([
+      ...rules,
+      {
+        id: createId('schedule'),
+        groupId,
+        days: [1, 2, 3, 4, 5],
+        startMinutes: 7 * 60,
+        endMinutes: 11 * 60,
+      },
+    ])
+  }
+
+  return (
+    <div className="settings-card">
+      <div className="settings-card-heading">
+        <div className="settings-card-icon muted">
+          <Icon name="clock" size={19} />
+        </div>
+        <div>
+          <h2>Alapértelmezett csoport</h2>
+          <p>Melyik csoport legyen kiválasztva a hét adott időszakában</p>
+        </div>
+      </div>
+      {groups.length === 0 ? (
+        <p className="field-help">Előbb hozz létre egy csoportot.</p>
+      ) : (
+        <>
+          {rules
+            .filter((rule) =>
+              groups.some((group) => group.id === rule.groupId),
+            )
+            .map((rule) => (
+            <div className="schedule-rule" key={rule.id}>
+              <label className="select-field">
+                <span className="field-label">Csoport</span>
+                <span className="select-wrap">
+                  <select
+                    onChange={(event) =>
+                      updateRule(rule.id, { groupId: event.target.value })
+                    }
+                    value={rule.groupId}
+                  >
+                    {groups.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.name}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </label>
+              <div className="schedule-days" role="group" aria-label="Napok">
+                {WEEKDAY_OPTIONS.map((day) => {
+                  const isSelected = rule.days.includes(day.value)
+                  return (
+                    <button
+                      aria-pressed={isSelected}
+                      className={isSelected ? 'is-active' : ''}
+                      key={day.value}
+                      onClick={() => {
+                        const days = isSelected
+                          ? rule.days.filter((value) => value !== day.value)
+                          : [...rule.days, day.value].sort(
+                              (left, right) => left - right,
+                            )
+                        if (days.length === 0) {
+                          return
+                        }
+                        updateRule(rule.id, { days })
+                      }}
+                      type="button"
+                    >
+                      {day.label}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="schedule-times">
+                <label>
+                  <span>Ettől</span>
+                  <input
+                    onChange={(event) => {
+                      const startMinutes = timeValueToMinutes(
+                        event.target.value,
+                      )
+                      if (
+                        startMinutes === null ||
+                        startMinutes >= rule.endMinutes
+                      ) {
+                        return
+                      }
+                      updateRule(rule.id, { startMinutes })
+                    }}
+                    type="time"
+                    value={minutesToTimeValue(rule.startMinutes)}
+                  />
+                </label>
+                <label>
+                  <span>Eddig</span>
+                  <input
+                    onChange={(event) => {
+                      const endMinutes = timeValueToMinutes(event.target.value)
+                      if (
+                        endMinutes === null ||
+                        endMinutes <= rule.startMinutes
+                      ) {
+                        return
+                      }
+                      updateRule(rule.id, { endMinutes })
+                    }}
+                    type="time"
+                    value={minutesToTimeValue(rule.endMinutes)}
+                  />
+                </label>
+                <button
+                  className="schedule-rule-delete"
+                  onClick={() =>
+                    onChange(rules.filter((item) => item.id !== rule.id))
+                  }
+                  type="button"
+                >
+                  Törlés
+                </button>
+              </div>
+            </div>
+          ))}
+          <button
+            className="secondary-button"
+            onClick={addRule}
+            type="button"
+          >
+            <Icon name="plus" size={16} />
+            Időszak hozzáadása
+          </button>
+          <p className="field-help">
+            Szabály nélkül mindig a legkorábban rögzített csoport nyílik meg.
+            A záró időpont már nem tartozik az időszakhoz, így a 7:00–11:00
+            sáv 11:00-kor véget ér. Ha több szabály is illeszkedik, a listában
+            előrébb lévő érvényes.
+          </p>
+        </>
+      )}
+    </div>
   )
 }
 

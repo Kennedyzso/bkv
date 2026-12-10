@@ -14,6 +14,7 @@ import type {
   ScheduleForStopEntry,
   ScheduleStopTime,
   SearchResponse,
+  NearbyStop,
   StopReference,
 } from '../types'
 
@@ -139,6 +140,164 @@ export function filterRoutesByQuery(
   return exactMatches.length > 0 ? exactMatches : routes
 }
 
+export async function getNearbyStops(
+  latitude: number,
+  longitude: number,
+  apiKey: string,
+  radiusMeters = 500,
+): Promise<NearbyStop[]> {
+  if (!hasApiKey(apiKey)) {
+    throw new BkkApiError(
+      'A közeli megállók lekéréséhez add meg a BKK API-kulcsot.',
+    )
+  }
+
+  const url = createUrl('stops-for-location', apiKey, {
+    version: API_VERSION,
+    appVersion: APP_VERSION,
+    lat: latitude,
+    lon: longitude,
+    radius: radiusMeters,
+    includeReferences: 'routes',
+  })
+  const response = await getJson<
+    BkkResponse<unknown> & {
+      data?: {
+        list?: StopReference[]
+        references?: BkkReferences
+      }
+    }
+  >(url)
+  const stops = response.data?.list ?? []
+  const routesById = new Map(
+    getRoutes(response.data?.references).map((route) => [route.id, route]),
+  )
+  const areaIds = new Set(
+    stops
+      .filter((stop) => stop.locationType === 1)
+      .map((stop) => stop.id),
+  )
+
+  return stops
+    .filter(
+      (stop) =>
+        stop.locationType === 1 ||
+        (stop.locationType !== 1 &&
+          (!stop.parentStationId || !areaIds.has(stop.parentStationId))),
+    )
+    .flatMap((stop) => {
+      if (stop.lat === undefined || stop.lon === undefined) {
+        return []
+      }
+
+      return [
+        {
+          ...stop,
+          distanceMeters: distanceMeters(
+            latitude,
+            longitude,
+            stop.lat,
+            stop.lon,
+          ),
+          routes: (stop.routeIds ?? [])
+            .flatMap((routeId) => {
+              const route = routesById.get(routeId)
+              return route ? [route] : []
+            })
+            .sort(compareRoutes),
+        },
+      ]
+    })
+    .sort((left, right) => left.distanceMeters - right.distanceMeters)
+    .slice(0, 12)
+}
+
+export async function getNearbyStopIds(
+  latitude: number,
+  longitude: number,
+  apiKey: string,
+  radiusMeters = 500,
+): Promise<{ ids: Set<string>; names: Set<string> }> {
+  if (!hasApiKey(apiKey)) {
+    throw new BkkApiError(
+      'A közeli megállók lekéréséhez add meg a BKK API-kulcsot.',
+    )
+  }
+
+  const url = createUrl('stops-for-location', apiKey, {
+    version: API_VERSION,
+    appVersion: APP_VERSION,
+    lat: latitude,
+    lon: longitude,
+    radius: radiusMeters,
+  })
+  const response = await getJson<
+    BkkResponse<unknown> & {
+      data?: {
+        list?: StopReference[]
+      }
+    }
+  >(url)
+  const ids = new Set<string>()
+  const names = new Set<string>()
+
+  for (const stop of response.data?.list ?? []) {
+    ids.add(stop.id)
+    if (stop.parentStationId) {
+      ids.add(stop.parentStationId)
+    }
+    const name = stop.name.trim().toLocaleLowerCase('hu-HU')
+    if (name) {
+      names.add(name)
+    }
+  }
+
+  return { ids, names }
+}
+
+function compareRoutes(left: RouteReference, right: RouteReference): number {
+  const modeOrder = [
+    'SUBWAY',
+    'TRAM',
+    'TROLLEYBUS',
+    'SUBURBAN_RAILWAY',
+    'RAIL',
+    'BUS',
+    'COACH',
+    'FERRY',
+  ]
+  const leftMode = modeOrder.indexOf(left.type ?? 'BUS')
+  const rightMode = modeOrder.indexOf(right.type ?? 'BUS')
+
+  return (
+    (leftMode === -1 ? modeOrder.length : leftMode) -
+      (rightMode === -1 ? modeOrder.length : rightMode) ||
+    getRouteName(left).localeCompare(getRouteName(right), 'hu', {
+      numeric: true,
+      sensitivity: 'base',
+    })
+  )
+}
+
+function distanceMeters(
+  fromLatitude: number,
+  fromLongitude: number,
+  toLatitude: number,
+  toLongitude: number,
+): number {
+  const earthRadius = 6_371_000
+  const toRadians = (degrees: number) => (degrees * Math.PI) / 180
+  const latitudeDelta = toRadians(toLatitude - fromLatitude)
+  const longitudeDelta = toRadians(toLongitude - fromLongitude)
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(toRadians(fromLatitude)) *
+      Math.cos(toRadians(toLatitude)) *
+      Math.sin(longitudeDelta / 2) ** 2
+
+  return 2 * earthRadius * Math.asin(Math.sqrt(haversine))
+}
+
 export async function getStopsForRoute(
   routeId: string,
   apiKey: string,
@@ -200,6 +359,7 @@ export async function getArrivalsForConnection(
     time?: number
     minutesBefore?: number
     minutesAfter?: number
+    includeRoute?: boolean
   } = {},
 ): Promise<BkkResponse<ArrivalsEntry>> {
   if (!hasApiKey(apiKey)) {
@@ -213,7 +373,8 @@ export async function getArrivalsForConnection(
     version: API_VERSION,
     appVersion: APP_VERSION,
     stopId: connection.stopId,
-    includeRouteId: connection.routeId,
+    includeRouteId:
+      options.includeRoute === false ? undefined : connection.routeId,
     includeReferences: 'routes,stops',
     stopTimeType,
     onlyDepartures,
@@ -284,16 +445,24 @@ export function getTripRouteIdsForStop(
   return request
 }
 
+export function getRouteIdForStopTime(
+  stopTime: ScheduleStopTime,
+  tripRouteIds: Record<string, string> = {},
+): string | undefined {
+  return (
+    stopTime.vehicle?.routeId ??
+    stopTime.routeId ??
+    tripRouteIds[stopTime.tripId]
+  )
+}
+
 export function getRouteForStopTime(
   stopTime: ScheduleStopTime,
   routes: RouteReference[],
   fallbackRouteId: string,
   tripRouteIds: Record<string, string> = {},
 ): RouteReference | undefined {
-  const routeId =
-    stopTime.vehicle?.routeId ??
-    stopTime.routeId ??
-    tripRouteIds[stopTime.tripId]
+  const routeId = getRouteIdForStopTime(stopTime, tripRouteIds)
   const routeById = routeId
     ? routes.find((route) => route.id === routeId)
     : undefined

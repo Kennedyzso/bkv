@@ -2,6 +2,7 @@ import {
   ARRIVALS_PER_CONNECTION_OPTIONS,
   DEFAULT_APP_STATE,
 } from '../constants'
+import { normalizeGroupSchedules } from './groupSchedule'
 import type {
   AppState,
   CommuteGroup,
@@ -335,6 +336,13 @@ export function loadState(): AppState {
         apiKey: savedApiKey || envApiKey,
         refreshInterval,
         arrivalsPerConnection,
+        showNightService:
+          typeof savedSettings.showNightService === 'boolean'
+            ? savedSettings.showNightService
+            : DEFAULT_APP_STATE.settings.showNightService,
+        groupSchedules: normalizeGroupSchedules(
+          savedSettings.groupSchedules,
+        ).filter((rule) => groups.some((group) => group.id === rule.groupId)),
       },
     }
   } catch {

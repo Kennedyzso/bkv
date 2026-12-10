@@ -37,6 +37,16 @@ export interface AppSettings {
   apiKey: string
   refreshInterval: number
   arrivalsPerConnection: number
+  showNightService: boolean
+  groupSchedules: GroupScheduleRule[]
+}
+
+export interface GroupScheduleRule {
+  id: string
+  groupId: string
+  days: number[]
+  startMinutes: number
+  endMinutes: number
 }
 
 export interface AppState {
@@ -59,6 +69,9 @@ export interface RouteReference {
       text?: string
       textColor?: string
       type?: string
+    }
+    vehicleIcon?: {
+      name?: string
     }
   }
 }
@@ -83,6 +96,13 @@ export interface StopReference {
   lon?: number
   platformCode?: string
   routeIds?: string[]
+  locationType?: number
+  parentStationId?: string
+}
+
+export interface NearbyStop extends StopReference {
+  distanceMeters: number
+  routes: RouteReference[]
 }
 
 export interface RouteStopOption {

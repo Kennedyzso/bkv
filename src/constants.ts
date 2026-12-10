@@ -42,6 +42,8 @@ export const DEFAULT_APP_STATE = {
     apiKey: '',
     refreshInterval: DEFAULT_REFRESH_INTERVAL,
     arrivalsPerConnection: DEFAULT_ARRIVALS_PER_CONNECTION,
+    showNightService: true,
+    groupSchedules: [],
   },
 }
 
