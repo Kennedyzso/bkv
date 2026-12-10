@@ -67,6 +67,7 @@ import type {
   ConnectionDepartures,
   GroupDepartures,
   GroupScheduleRule,
+  NavPlacement,
   NearbyStop,
   PinnedArrival,
   RouteReference,
@@ -225,6 +226,59 @@ function Icon({
     >
       {paths[name]}
     </svg>
+  )
+}
+
+function AppNavButtons({
+  variant,
+  quickSearchOpen,
+  settingsOpen,
+  onOpenDepartures,
+  onOpenQuickSearch,
+  onOpenSettings,
+}: {
+  variant: 'toolbar' | 'floating'
+  quickSearchOpen: boolean
+  settingsOpen: boolean
+  onOpenDepartures: () => void
+  onOpenQuickSearch: () => void
+  onOpenSettings: () => void
+}) {
+  const className = (active: boolean) =>
+    `icon-button ${
+      variant === 'toolbar' ? 'icon-button-on-dark' : 'app-nav-button'
+    } ${active ? 'is-active' : ''}`
+
+  return (
+    <>
+      <button
+        aria-label="Indulások"
+        aria-pressed={!quickSearchOpen && !settingsOpen}
+        className={className(!quickSearchOpen && !settingsOpen)}
+        onClick={onOpenDepartures}
+        type="button"
+      >
+        <Icon name="train" />
+      </button>
+      <button
+        aria-label="Gyors keresés"
+        aria-pressed={quickSearchOpen}
+        className={className(quickSearchOpen)}
+        onClick={onOpenQuickSearch}
+        type="button"
+      >
+        <Icon name="search" />
+      </button>
+      <button
+        aria-label="Beállítások"
+        aria-pressed={settingsOpen}
+        className={className(settingsOpen)}
+        onClick={onOpenSettings}
+        type="button"
+      >
+        <Icon name="settings" />
+      </button>
+    </>
   )
 }
 
@@ -1055,6 +1109,25 @@ function App() {
     ? departures[activeGroup.id]
     : undefined
   const isApiKeyMissing = !hasApiKey(appState.settings.apiKey)
+  const navPlacements = appState.settings.navPlacements
+
+  function openDepartures(): void {
+    setQuickSearchOpen(false)
+    setSettingsOpen(false)
+  }
+
+  function openQuickSearch(): void {
+    setSettingsOpen(false)
+    setQuickSearchOpen(true)
+  }
+
+  function updateNavPlacements(navPlacements: NavPlacement[]): void {
+    if (navPlacements.length === 0) {
+      return
+    }
+
+    updateSettings({ navPlacements })
+  }
 
   function openSettings(initialTab: SettingsTab = 'behavior'): void {
     setQuickSearchOpen(false)
@@ -1063,7 +1136,13 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${
+        navPlacements.includes('bottom') ? ' has-bottom-nav' : ''
+      }${navPlacements.includes('left') ? ' has-left-nav' : ''}${
+        navPlacements.includes('right') ? ' has-right-nav' : ''
+      }`}
+    >
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
@@ -1078,45 +1157,16 @@ function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <button
-              aria-label="Indulások"
-              aria-pressed={!quickSearchOpen && !settingsOpen}
-              className={`icon-button icon-button-on-dark ${
-                !quickSearchOpen && !settingsOpen ? 'is-active' : ''
-              }`}
-              onClick={() => {
-                setQuickSearchOpen(false)
-                setSettingsOpen(false)
-              }}
-              type="button"
-            >
-              <Icon name="train" />
-            </button>
-            <button
-              aria-label="Gyors keresés"
-              aria-pressed={quickSearchOpen}
-              className={`icon-button icon-button-on-dark ${
-                quickSearchOpen ? 'is-active' : ''
-              }`}
-              onClick={() => {
-                setSettingsOpen(false)
-                setQuickSearchOpen(true)
-              }}
-              type="button"
-            >
-              <Icon name="search" />
-            </button>
-            <button
-              aria-label="Beállítások"
-              aria-pressed={settingsOpen}
-              className={`icon-button icon-button-on-dark ${
-                settingsOpen ? 'is-active' : ''
-              }`}
-              onClick={() => openSettings()}
-              type="button"
-            >
-              <Icon name="settings" />
-            </button>
+            {navPlacements.includes('toolbar') && (
+              <AppNavButtons
+                onOpenDepartures={openDepartures}
+                onOpenQuickSearch={openQuickSearch}
+                onOpenSettings={() => openSettings()}
+                quickSearchOpen={quickSearchOpen}
+                settingsOpen={settingsOpen}
+                variant="toolbar"
+              />
+            )}
           </div>
         </div>
       </header>
@@ -1152,6 +1202,8 @@ function App() {
             onGroupSchedulesChange={(groupSchedules) =>
               updateSettings({ groupSchedules })
             }
+            navPlacements={navPlacements}
+            onNavPlacementsChange={updateNavPlacements}
             groupSchedules={appState.settings.groupSchedules}
             refreshInterval={appState.settings.refreshInterval}
             showNightService={appState.settings.showNightService}
@@ -1224,6 +1276,31 @@ function App() {
           </>
         )}
       </main>
+
+      {(['bottom', 'left', 'right'] as const)
+        .filter((placement) => navPlacements.includes(placement))
+        .map((placement) => (
+          <nav
+            aria-label={
+              placement === 'bottom'
+                ? 'Alsó navigáció'
+                : placement === 'left'
+                  ? 'Bal oldali navigáció'
+                  : 'Jobb oldali navigáció'
+            }
+            className={`app-nav-floating is-${placement}`}
+            key={placement}
+          >
+            <AppNavButtons
+              onOpenDepartures={openDepartures}
+              onOpenQuickSearch={openQuickSearch}
+              onOpenSettings={() => openSettings()}
+              quickSearchOpen={quickSearchOpen}
+              settingsOpen={settingsOpen}
+              variant="floating"
+            />
+          </nav>
+        ))}
 
       <footer className="app-footer">
         <span>Adatok: BKK FUTÁR</span>
@@ -4309,11 +4386,13 @@ function SettingsView({
   initialTab,
   refreshInterval,
   showNightService,
+  navPlacements,
   onApiKeyChange,
   onArrivalsPerConnectionChange,
   onRefreshIntervalChange,
   onShowNightServiceChange,
   onGroupSchedulesChange,
+  onNavPlacementsChange,
   onClose,
   onExportGroups,
   onImportGroups,
@@ -4325,11 +4404,13 @@ function SettingsView({
   initialTab: SettingsTab
   refreshInterval: number
   showNightService: boolean
+  navPlacements: NavPlacement[]
   onApiKeyChange: (value: string) => void
   onArrivalsPerConnectionChange: (value: number) => void
   onRefreshIntervalChange: (value: number) => void
   onShowNightServiceChange: (value: boolean) => void
   onGroupSchedulesChange: (rules: GroupScheduleRule[]) => void
+  onNavPlacementsChange: (placements: NavPlacement[]) => void
   onClose: () => void
   onExportGroups: () => void
   onImportGroups: (file: File) => Promise<number>
@@ -4522,6 +4603,48 @@ function SettingsView({
         </>
       ) : (
         <>
+        <div className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-card-icon muted">
+              <Icon name="train" size={19} />
+            </div>
+            <div>
+              <h2>Navigáció</h2>
+              <p>Hol jelenjenek meg az indulás, keresés és beállítás gombok</p>
+            </div>
+          </div>
+          <div className="nav-placement-options">
+            {(
+              [
+                ['toolbar', 'Felső sáv'],
+                ['bottom', 'Lebegő, alul'],
+                ['left', 'Lebegő, bal oldalon'],
+                ['right', 'Lebegő, jobb oldalon'],
+              ] as const
+            ).map(([placement, label]) => {
+              const checked = navPlacements.includes(placement)
+              return (
+                <label className="nav-placement-option" key={placement}>
+                  <input
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked
+                        ? navPlacements.filter((item) => item !== placement)
+                        : [...navPlacements, placement]
+                      onNavPlacementsChange(next)
+                    }}
+                    type="checkbox"
+                  />
+                  <span>{label}</span>
+                </label>
+              )
+            })}
+          </div>
+          <p className="field-help">
+            Több hely is bejelölhető egyszerre. Legalább egy hely maradjon
+            bejelölve, hogy a nézetek elérhetők legyenek.
+          </p>
+        </div>
         <div className="settings-card">
           <div className="settings-card-heading">
             <div className="settings-card-icon muted">

@@ -6,12 +6,25 @@ import { normalizeGroupSchedules } from './groupSchedule'
 import type {
   AppState,
   CommuteGroup,
+  NavPlacement,
   PinnedArrival,
   SavedConnection,
 } from '../types'
 
 const STORAGE_KEY = 'bkv-watch-state-v1'
 const PINNED_STORAGE_KEY = 'bkv-watch-pinned-arrivals-v1'
+const NAV_PLACEMENTS: NavPlacement[] = ['toolbar', 'bottom', 'left', 'right']
+
+function normalizeNavPlacements(value: unknown): NavPlacement[] {
+  if (!Array.isArray(value)) {
+    return ['toolbar']
+  }
+
+  const placements = NAV_PLACEMENTS.filter((placement) =>
+    value.includes(placement),
+  )
+  return placements.length > 0 ? placements : ['toolbar']
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -343,6 +356,7 @@ export function loadState(): AppState {
         groupSchedules: normalizeGroupSchedules(
           savedSettings.groupSchedules,
         ).filter((rule) => groups.some((group) => group.id === rule.groupId)),
+        navPlacements: normalizeNavPlacements(savedSettings.navPlacements),
       },
     }
   } catch {

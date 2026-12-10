@@ -1704,6 +1704,95 @@ h3 {
   border-radius: 7px;
 }
 
+.app-nav-floating {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 28px rgba(37, 29, 100, 0.16);
+  backdrop-filter: blur(10px);
+}
+
+.app-nav-floating.is-bottom {
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+}
+
+.app-nav-floating.is-left,
+.app-nav-floating.is-right {
+  top: 50%;
+  flex-direction: column;
+  transform: translateY(-50%);
+}
+
+.app-nav-floating.is-left {
+  left: 12px;
+}
+
+.app-nav-floating.is-right {
+  right: 12px;
+}
+
+.app-nav-button {
+  color: var(--purple);
+}
+
+.app-nav-button.is-active {
+  color: #fff;
+  background: var(--purple);
+}
+
+.app-shell.has-bottom-nav .app-footer {
+  padding-bottom: 92px;
+}
+
+.app-shell.has-left-nav .main-content,
+.app-shell.has-left-nav .app-footer {
+  padding-left: 64px;
+}
+
+.app-shell.has-right-nav .main-content,
+.app-shell.has-right-nav .app-footer {
+  padding-right: 64px;
+}
+
+.nav-placement-options {
+  display: grid;
+  gap: 2px;
+}
+
+.nav-placement-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.nav-placement-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--purple);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-nav-button:hover {
+    background: var(--purple-pale);
+  }
+
+  .app-nav-button.is-active:hover {
+    background: var(--purple);
+  }
+}
+
 .app-footer {
   display: flex;
   align-items: center;

@@ -33,12 +33,15 @@ export interface CommuteGroup {
   hiddenConnectionIds?: string[]
 }
 
+export type NavPlacement = 'toolbar' | 'bottom' | 'left' | 'right'
+
 export interface AppSettings {
   apiKey: string
   refreshInterval: number
   arrivalsPerConnection: number
   showNightService: boolean
   groupSchedules: GroupScheduleRule[]
+  navPlacements: NavPlacement[]
 }
 
 export interface GroupScheduleRule {
