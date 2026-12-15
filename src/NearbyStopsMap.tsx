@@ -95,6 +95,14 @@ export function NearbyStopsMap({
         fillColor: selected ? '#241c68' : '#009fe3',
         fillOpacity: 1,
         weight: 2,
+        interactive: false,
+      }).addTo(markers)
+      L.circleMarker(point, {
+        radius: 22,
+        className: 'nearby-marker-hit',
+        stroke: false,
+        fillColor: '#009fe3',
+        fillOpacity: 0,
       })
         .bindTooltip(getStopName(stop), { direction: 'top' })
         .on('click', (event) => {

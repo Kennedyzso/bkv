@@ -607,6 +607,14 @@ h3 {
   background: #fff0f1;
 }
 
+.group-heading-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .add-connection-button {
   flex: 0 0 auto;
   min-height: 40px;
@@ -615,8 +623,20 @@ h3 {
   background: var(--purple-soft);
 }
 
-.add-connection-button:hover {
+.add-connection-button:hover:not(:disabled) {
   background: #e3e0f8;
+}
+
+.stable-button-label {
+  display: grid;
+}
+
+.stable-button-label > span {
+  grid-area: 1 / 1;
+}
+
+.stable-button-label > span[aria-hidden='true'] {
+  visibility: hidden;
 }
 
 .empty-group {
@@ -664,16 +684,20 @@ h3 {
 
 .view-switcher button {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 36px;
+  width: 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
   border-radius: 9px;
   color: var(--muted);
   background: transparent;
   font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   transition: box-shadow 160ms ease, color 160ms ease, background 160ms ease;
 }
 
@@ -684,9 +708,10 @@ h3 {
 }
 
 .view-switcher-icon {
+  flex: 0 0 auto;
   font-size: 18px;
   font-weight: 500;
-  line-height: 0.8;
+  line-height: 1;
 }
 
 .connection-filter {
@@ -876,73 +901,59 @@ h3 {
   font-size: 10px;
 }
 
-.grouped-sort-row {
+.grouped-sort-control {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.grouped-sort-row label {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.grouped-sort-select {
-  flex: 0 1 210px;
-}
-
-.grouped-sort-select select {
-  min-height: 38px;
-  font-size: 12px;
-}
-
-.data-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.data-status-copy {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.data-status-refresh {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  margin-left: auto;
-  padding: 0 10px;
-  border: 1px solid #c9c4e8;
-  border-radius: 9px;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
   color: var(--purple);
   background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.grouped-sort-control:hover {
+  border-color: #c9c4e8;
+  box-shadow: 0 3px 10px rgba(49, 39, 131, 0.08);
+}
+
+.grouped-sort-control > .icon {
+  flex: 0 0 auto;
+}
+
+.grouped-sort-control > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grouped-sort-value {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.data-status-refresh:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .data-status-refresh:hover:not(:disabled) {
-    background: var(--purple-soft);
-  }
+.grouped-sort-control select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .departure-time-picker {
@@ -1165,20 +1176,6 @@ h3 {
 .load-more-button:hover {
   border-color: var(--purple);
   background: var(--purple-soft);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #4ca22f;
-  box-shadow: 0 0 0 3px rgba(76, 162, 47, 0.11);
-}
-
-.status-dot.is-loading {
-  background: var(--yellow);
-  box-shadow: 0 0 0 3px rgba(255, 216, 0, 0.16);
-  animation: pulse 1s ease-in-out infinite;
 }
 
 .list-heading {
@@ -2385,6 +2382,10 @@ h3 {
   font-family: inherit;
 }
 
+.nearby-stop-map .nearby-marker-hit {
+  pointer-events: all;
+}
+
 .nearby-stops-show-all {
   margin-top: 10px;
   padding: 0;
@@ -2833,8 +2834,9 @@ h3 {
     flex-direction: column;
   }
 
-  .group-heading > .add-connection-button {
+  .group-heading > .group-heading-actions {
     align-self: flex-start;
+    justify-content: flex-start;
   }
 }
 

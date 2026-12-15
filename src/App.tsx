@@ -123,6 +123,8 @@ type IconName =
   | 'location'
   | 'pin'
   | 'goal'
+  | 'swap'
+  | 'sort'
 
 function Icon({
   name,
@@ -179,6 +181,21 @@ function Icon({
         <circle cx="12" cy="12.5" r="1" fill="currentColor" stroke="none" />
         <path d="M18.8 5.2 13.2 10.8" />
         <path d="M15.4 4.8h3.8v3.8" />
+      </>
+    ),
+    swap: (
+      <>
+        <path d="M7 7h12" />
+        <path d="m15 3 4 4-4 4" />
+        <path d="M17 17H5" />
+        <path d="m9 13-4 4 4 4" />
+      </>
+    ),
+    sort: (
+      <>
+        <path d="M8 7h11" />
+        <path d="M8 12h7" />
+        <path d="M8 17h3" />
       </>
     ),
     refresh: (
@@ -378,6 +395,92 @@ function mapArrivalsForConnection(
     })
     .filter((arrival): arrival is Arrival => arrival !== null)
     .sort((a, b) => a.timestamp - b.timestamp)
+}
+
+function normalizeStopName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLocaleLowerCase('hu-HU')
+}
+
+function reverseConnectionDirection(
+  connection: SavedConnection,
+  routeStops?: RouteStopsResult,
+): SavedConnection {
+  if (!connection.destinationStopId) {
+    return connection
+  }
+
+  const swapped: SavedConnection = {
+    ...connection,
+    stopId: connection.destinationStopId,
+    stopName: connection.destinationStopName ?? connection.destinationStopId,
+    stopDirection: undefined,
+    destinationStopId: connection.stopId,
+    destinationStopName: connection.stopName,
+  }
+
+  if (!routeStops) {
+    return swapped
+  }
+
+  const forwardDirection = routeStops.directions.find((direction) => {
+    const stops = routeStops.stops.filter(
+      (option) => option.directionId === direction.id,
+    )
+    const originIndex = stops.findIndex(
+      (option) => option.stop.id === connection.stopId,
+    )
+    const destinationIndex = stops.findIndex(
+      (option) => option.stop.id === connection.destinationStopId,
+    )
+    return originIndex >= 0 && destinationIndex > originIndex
+  })
+  if (!forwardDirection) {
+    return swapped
+  }
+
+  const originName = normalizeStopName(connection.stopName)
+  const destinationName = normalizeStopName(
+    connection.destinationStopName ?? connection.destinationStopId,
+  )
+  const reverseMatches = routeStops.directions
+    .filter((direction) => direction.id !== forwardDirection.id)
+    .flatMap((direction) => {
+      const stops = routeStops.stops.filter(
+        (option) => option.directionId === direction.id,
+      )
+      const originIndex = stops.findIndex(
+        (option) =>
+          normalizeStopName(getStopName(option.stop)) === destinationName,
+      )
+      const destinationIndex = stops.findIndex(
+        (option) => normalizeStopName(getStopName(option.stop)) === originName,
+      )
+      return originIndex >= 0 && destinationIndex > originIndex
+        ? [{ direction, origin: stops[originIndex], destination: stops[destinationIndex] }]
+        : []
+    })
+  const reverseMatch =
+    reverseMatches.find(
+      (match) => normalizeStopName(match.direction.label) === originName,
+    ) ?? reverseMatches[0]
+
+  if (!reverseMatch) {
+    return swapped
+  }
+
+  return {
+    ...connection,
+    stopId: reverseMatch.origin.stop.id,
+    stopName: getStopName(reverseMatch.origin.stop),
+    stopDirection:
+      reverseMatch.origin.directionLabel || reverseMatch.origin.stop.direction,
+    destinationStopId: reverseMatch.destination.stop.id,
+    destinationStopName: getStopName(reverseMatch.destination.stop),
+  }
 }
 
 function createDestinationConnection(
@@ -1057,6 +1160,76 @@ function App() {
     setConnectionsHidden(groupId, [connectionId], !isHidden)
   }
 
+  async function reverseGroupDirection(groupId: string): Promise<void> {
+    const group = appState.groups.find((candidate) => candidate.id === groupId)
+    if (
+      !group ||
+      !group.connections.some((connection) => connection.destinationStopId)
+    ) {
+      return
+    }
+
+    const reversedConnectionIds = new Set(
+      group.connections
+        .filter((connection) => connection.destinationStopId)
+        .map((connection) => connection.id),
+    )
+    const routeStopsById = new Map<string, RouteStopsResult | undefined>()
+    if (hasApiKey(appState.settings.apiKey)) {
+      await Promise.all(
+        [...new Set(group.connections.map((connection) => connection.routeId))].map(
+          async (routeId) => {
+            try {
+              routeStopsById.set(
+                routeId,
+                await getStopsForRoute(routeId, appState.settings.apiKey),
+              )
+            } catch {
+              routeStopsById.set(routeId, undefined)
+            }
+          },
+        ),
+      )
+    }
+
+    setAppState((current) => ({
+      ...current,
+      groups: current.groups.map((candidate) =>
+        candidate.id === groupId
+          ? {
+              ...candidate,
+              connections: candidate.connections.map((connection) =>
+                reverseConnectionDirection(
+                  connection,
+                  routeStopsById.get(connection.routeId),
+                ),
+              ),
+            }
+          : candidate,
+      ),
+    }))
+    setPinnedArrivalsByGroup((current) => {
+      const groupPins = current[groupId] ?? []
+      const remaining = groupPins.filter(
+        (pinned) => !reversedConnectionIds.has(pinned.connectionId),
+      )
+      if (remaining.length === groupPins.length) {
+        return current
+      }
+
+      if (remaining.length === 0) {
+        const next = { ...current }
+        delete next[groupId]
+        return next
+      }
+
+      return {
+        ...current,
+        [groupId]: remaining,
+      }
+    })
+  }
+
   function removeConnection(connectionId: string): void {
     if (!activeGroup) {
       return
@@ -1259,12 +1432,12 @@ function App() {
                 additionalArrivals={additionalArrivalsByGroup[activeGroup.id] ?? 0}
                 isRefreshing={isRefreshing}
                 now={now}
-                onRefresh={() => void refreshAll()}
                 onAddConnection={() => openConnectionModal()}
                 onDeleteConnection={removeConnection}
                 onDeleteGroup={() => removeGroup(activeGroup.id)}
                 onEditConnection={openConnectionModal}
                 onEditGroup={() => openGroupModal(activeGroup.id)}
+                onReverseDirection={() => reverseGroupDirection(activeGroup.id)}
                 onLoadMoreArrivals={() => loadMoreArrivals(activeGroup.id)}
                 onMoveConnection={(connectionId, direction) =>
                   moveConnection(activeGroup.id, connectionId, direction)
@@ -1468,12 +1641,12 @@ function GroupDashboard({
   viewMode,
   now,
   isRefreshing,
-  onRefresh,
   onAddConnection,
   onDeleteConnection,
   onDeleteGroup,
   onEditConnection,
   onEditGroup,
+  onReverseDirection,
   onLoadMoreArrivals,
   onMoveConnection,
   onTogglePin,
@@ -1494,12 +1667,12 @@ function GroupDashboard({
   viewMode: ViewMode
   now: number
   isRefreshing: boolean
-  onRefresh: () => void
   onAddConnection: () => void
   onDeleteConnection: (connectionId: string) => void
   onDeleteGroup: () => void
   onEditConnection: (connectionId: string) => void
   onEditGroup: () => void
+  onReverseDirection: () => void | Promise<void>
   onLoadMoreArrivals: () => void
   onMoveConnection: (
     connectionId: string,
@@ -1524,6 +1697,10 @@ function GroupDashboard({
   apiKey: string
 }) {
   const hasData = departures !== undefined
+  const [reversingDirection, setReversingDirection] = useState(false)
+  const canReverseDirection = group.connections.some(
+    (connection) => connection.destinationStopId,
+  )
   const [groupedSortMode, setGroupedSortMode] =
     useState<GroupedSortMode>('earliest')
   const [nearbyOnly, setNearbyOnly] = useState(false)
@@ -1771,10 +1948,36 @@ function GroupDashboard({
                 : `${displayedConnections.length} figyelt járat és megálló`}
           </p>
         </div>
-        <button className="add-connection-button" onClick={onAddConnection} type="button">
-          <Icon name="plus" size={17} />
-          <span>Járat hozzáadása</span>
-        </button>
+        <div className="group-heading-actions">
+          {canReverseDirection && (
+            <button
+              className="add-connection-button"
+              disabled={reversingDirection}
+              onClick={() => {
+                setReversingDirection(true)
+                void Promise.resolve(onReverseDirection()).finally(() =>
+                  setReversingDirection(false),
+                )
+              }}
+              title="A felszállás és a leszállás helye felcserélődik. Ahol nincs leszállási megálló, az változatlan marad."
+              type="button"
+            >
+              <Icon name="swap" size={17} />
+              <span className="stable-button-label">
+                <span aria-hidden={reversingDirection || undefined}>
+                  Irány megfordítása
+                </span>
+                <span aria-hidden={!reversingDirection || undefined}>
+                  Fordítás…
+                </span>
+              </span>
+            </button>
+          )}
+          <button className="add-connection-button" onClick={onAddConnection} type="button">
+            <Icon name="plus" size={17} />
+            <span>Járat hozzáadása</span>
+          </button>
+        </div>
       </div>
 
       {group.connections.length === 0 ? (
@@ -1845,12 +2048,31 @@ function GroupDashboard({
             value={departureQueryTime}
           />
 
-          <DataStatus
-            departures={departures}
-            hasData={hasData}
-            isRefreshing={isRefreshing}
-            onRefresh={onRefresh}
-          />
+          {viewMode === 'grouped' && (
+            <label className="grouped-sort-control" htmlFor="grouped-arrivals-sort">
+              <Icon name="sort" size={16} />
+              <span>Rendezés</span>
+              <span className="grouped-sort-value">
+                {groupedSortMode === 'custom'
+                  ? 'Saját sorrend'
+                  : groupedSortMode === 'routeName'
+                    ? 'Járat neve'
+                    : 'Legkorábbi'}
+              </span>
+              <Icon name="chevron" size={15} />
+              <select
+                id="grouped-arrivals-sort"
+                onChange={(event) =>
+                  setGroupedSortMode(event.target.value as GroupedSortMode)
+                }
+                value={groupedSortMode}
+              >
+                <option value="custom">Saját sorrend</option>
+                <option value="earliest">Legkorábbi</option>
+                <option value="routeName">Járat neve</option>
+              </select>
+            </label>
+          )}
 
           {activePinnedArrivals.length > 0 && (
             <PinnedArrivalsView
@@ -1912,7 +2134,6 @@ function GroupDashboard({
               onMoveConnection={onMoveConnection}
               onTogglePin={(arrival) => onTogglePin(group.id, arrival)}
               pinnedArrivalIds={pinnedArrivalIds}
-              onSortModeChange={setGroupedSortMode}
               sortMode={groupedSortMode}
             />
           )}
@@ -2087,42 +2308,6 @@ function DepartureTimePicker({
           )}
         </div>
       )}
-    </div>
-  )
-}
-
-function DataStatus({
-  departures,
-  hasData,
-  isRefreshing,
-  onRefresh,
-}: {
-  departures?: GroupDepartures
-  hasData: boolean
-  isRefreshing: boolean
-  onRefresh: () => void
-}) {
-  return (
-    <div className="data-status">
-      <span className={`status-dot ${isRefreshing ? 'is-loading' : ''}`} />
-      <span className="data-status-copy">
-        <span>
-          {isRefreshing
-            ? 'Adatok frissítése…'
-            : hasData && departures
-              ? `Frissítve ${formatRelativeUpdate(departures.updatedAt)}`
-              : 'Élő indulások betöltése'}
-        </span>
-      </span>
-      <button
-        className={`data-status-refresh ${isRefreshing ? 'is-spinning' : ''}`}
-        disabled={isRefreshing}
-        onClick={onRefresh}
-        type="button"
-      >
-        <Icon name="refresh" size={15} />
-        Frissítés
-      </button>
     </div>
   )
 }
@@ -2411,7 +2596,6 @@ function GroupedArrivalsView({
   onMoveConnection,
   onTogglePin,
   pinnedArrivalIds,
-  onSortModeChange,
   sortMode,
 }: {
   connections: ConnectionDepartures[]
@@ -2425,7 +2609,6 @@ function GroupedArrivalsView({
   ) => void
   onTogglePin?: (arrival: Arrival) => void
   pinnedArrivalIds?: Set<string>
-  onSortModeChange: (sortMode: GroupedSortMode) => void
   sortMode: GroupedSortMode
 }) {
   if (isRefreshing && connections.length === 0) {
@@ -2460,23 +2643,6 @@ function GroupedArrivalsView({
 
   return (
     <>
-      <div className="grouped-sort-row">
-        <label htmlFor="grouped-arrivals-sort">Rendezés</label>
-        <span className="select-wrap grouped-sort-select">
-          <select
-            id="grouped-arrivals-sort"
-            onChange={(event) =>
-              onSortModeChange(event.target.value as GroupedSortMode)
-            }
-            value={sortMode}
-          >
-            <option value="custom">Saját sorrend</option>
-            <option value="earliest">Legkorábbi</option>
-            <option value="routeName">Járat neve</option>
-          </select>
-          <Icon name="chevron" size={16} />
-        </span>
-      </div>
       <div className="connection-list">
         {sortedConnections.map((connectionResult, index) => (
           <ConnectionCard
@@ -4983,17 +5149,6 @@ function formatTime(timestamp: number): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(timestamp * 1000))
-}
-
-function formatRelativeUpdate(timestamp: number): string {
-  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000))
-  if (seconds < 10) {
-    return 'most'
-  }
-  if (seconds < 60) {
-    return `${seconds} mp-e`
-  }
-  return `${Math.round(seconds / 60)} perce`
 }
 
 function getErrorMessage(error: unknown): string {
